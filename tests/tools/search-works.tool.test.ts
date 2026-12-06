@@ -5,9 +5,10 @@
 
 import { readFileSync } from 'node:fs';
 import { z } from '@cyanheads/mcp-ts-core';
+import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { HtmlRenderer, Parser } from 'commonmark';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { searchWorksTool } from '@/mcp-server/tools/definitions/search-works.tool.js';
 import { GRANT_TITLE_NOTICE } from '@/mcp-server/tools/grant-rows.js';
 import { blockText, contentText, renderedText } from '../helpers/content.js';
@@ -29,6 +30,10 @@ beforeEach(() => {
     searchWorks: mockSearchWorks,
   } as unknown as ReturnType<typeof getCrossrefService>);
   mockSearchWorks.mockReset();
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 function makeSearchResult(overrides: Record<string, unknown> = {}) {
@@ -635,11 +640,11 @@ describe('searchWorksTool', () => {
     expect(text).toContain('### In vivo CRISPR biosensing\n');
   });
 
-  it('accepts rows 0 through 1000 and refuses either side of them', () => {
-    for (const rows of [0, 1, 500, 1000]) {
+  it('accepts rows >= 0 (leaving oversized values to clamp) and refuses negatives and floats', () => {
+    for (const rows of [0, 1, 500, 1000, 1001, 1500]) {
       expect(() => searchWorksTool.input.parse({ query: 'test', rows })).not.toThrow();
     }
-    for (const rows of [-1, 1001]) {
+    for (const rows of [-1, 2.5]) {
       expect(() => searchWorksTool.input.parse({ query: 'test', rows })).toThrow();
     }
   });
@@ -1103,6 +1108,113 @@ describe('searchWorksTool rows cap by selection', () => {
     );
     expect(description).toContain('0–1000 when fields names none of those five');
     expect(description).not.toContain('600');
+  });
+
+  it('clamps light-tier rows above 1000 to 1000 without heavy-tier advice and keeps offset continuation', async () => {
+    mockSearchWorks.mockResolvedValue(
+      makeSearchResult({ totalResults: 5000, items: makeItems(1000) }),
+    );
+
+    const result = await runToolContract(searchWorksTool, {
+      query: 'test',
+      fields: ['DOI', 'references-count'],
+      rows: 1500,
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(mockSearchWorks).toHaveBeenCalledWith(
+      expect.objectContaining({ rows: 1000 }),
+      expect.anything(),
+    );
+    const notice =
+      'rows 1500 is above the per-call cap of 1000, so 1000 was applied. Pass offset=1000 for the next page — the offset after the 1000 records returned, not after the 1500 requested.';
+    expect((result.structuredContent as { notice?: string }).notice).toBe(notice);
+    expect((result.structuredContent as { notice?: string }).notice).not.toContain(
+      'abstract or author',
+    );
+    expect(renderedText(contentText(result.content))).toContain(notice);
+  });
+
+  it('fits a light-tier rows > 1000 page into the offset window, naming the 1000 cap and window once', async () => {
+    mockSearchWorks.mockResolvedValue(
+      makeSearchResult({ totalResults: 50_000, items: makeItems(500, 9500) }),
+    );
+
+    const result = await runToolContract(searchWorksTool, {
+      query: 'test',
+      fields: ['DOI', 'references-count'],
+      offset: 9500,
+      rows: 1500,
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(mockSearchWorks).toHaveBeenCalledWith(
+      expect.objectContaining({ offset: 9500, rows: 500 }),
+      expect.anything(),
+    );
+    const notice = `rows 1500 is above the per-call cap of 1000, and offset 9500 + 1000 would pass the ~10000 limit Crossref puts on offset + rows, so 500 was applied — ${ROUTE}`;
+    expect((result.structuredContent as { notice?: string }).notice).toBe(notice);
+    expect(renderedText(contentText(result.content))).toContain(notice);
+  });
+
+  it('enforces tiered caps and emits no duplicate <=1000 issue when CROSSREF_CLAMP_LIMITS=false', async () => {
+    vi.resetModules();
+    vi.stubEnv('CROSSREF_CLAMP_LIMITS', 'false');
+    const { searchWorksTool: strictSearchWorks } = await import(
+      '@/mcp-server/tools/definitions/search-works.tool.js'
+    );
+
+    // Default / heavy tier (cap 500) rejects 501
+    const heavyOver = await runToolContract(strictSearchWorks, { query: 'test', rows: 501 });
+    expect(heavyOver.isError).toBe(true);
+    const heavyErr = (
+      heavyOver.structuredContent as {
+        error?: { code?: number; message?: string; data?: { reason?: string; issues?: unknown[] } };
+      }
+    ).error;
+    expect(heavyErr?.code).toBe(JsonRpcErrorCode.InvalidParams);
+    expect(heavyErr?.data?.reason).toBe('invalid_arguments');
+    expect(heavyErr?.message).toContain('<=500');
+
+    // Opt-in tier (cap 200) via select alias rejects 250
+    const optInOver = await runToolContract(strictSearchWorks, {
+      query: 'test',
+      select: ['funder'],
+      rows: 250,
+    } as never);
+    expect(optInOver.isError).toBe(true);
+    const optInErr = (
+      optInOver.structuredContent as {
+        error?: { code?: number; message?: string; data?: { reason?: string } };
+      }
+    ).error;
+    expect(optInErr?.code).toBe(JsonRpcErrorCode.InvalidParams);
+    expect(optInErr?.data?.reason).toBe('invalid_arguments');
+    expect(optInErr?.message).toContain('<=200');
+
+    // Above 1000 emits ONE <=1000 issue, never a duplicate from superRefine
+    const overCeiling = strictSearchWorks.input.safeParse({ query: 'test', rows: 1001 });
+    expect(overCeiling.success).toBe(false);
+    if (!overCeiling.success) {
+      expect(overCeiling.error.issues).toHaveLength(1);
+      expect(overCeiling.error.issues[0]?.message).toContain('<=1000');
+    }
+
+    // Light tier accepts 1000 and rejects 1001 with one issue
+    expect(
+      strictSearchWorks.input.safeParse({
+        query: 'test',
+        fields: ['DOI', 'references-count'],
+        rows: 1000,
+      }).success,
+    ).toBe(true);
+    const lightOver = strictSearchWorks.input.safeParse({
+      query: 'test',
+      fields: ['DOI', 'references-count'],
+      rows: 1001,
+    });
+    expect(lightOver.success).toBe(false);
+    if (!lightOver.success) expect(lightOver.error.issues).toHaveLength(1);
   });
 });
 

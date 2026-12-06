@@ -16,11 +16,16 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { mdText } from '@/mcp-server/tools/markdown-text.js';
 import {
   clampPageSize,
-  ENTRY_LIMIT_CEILING,
   GET_REFERENCES_LIMIT_CAP,
+  isClampLimitsEnabled,
+  pageSizeSchema,
 } from '@/mcp-server/tools/page-size.js';
 import { notFoundDetail } from '@/mcp-server/tools/registration-agency.js';
-import { getCrossrefService, normalizeDoi } from '@/services/crossref/crossref-service.js';
+import {
+  getCrossrefService,
+  normalizeDoi,
+  resolveWorkWithPunctuationRetry,
+} from '@/services/crossref/crossref-service.js';
 import { normalizeReferenceText } from '@/services/crossref/markup-text.js';
 import { UPSTREAM_ERROR_CONTRACT } from '@/services/crossref/upstream-errors.js';
 
@@ -99,7 +104,7 @@ export const getReferencesTool = tool('crossref_get_references', {
           'DOI must be "10." followed by 4–9 digits and a slash, e.g. "10.1038/nature12373", optionally wrapped in its resolver ("https://doi.org/…", "doi:…").',
       })
       .describe(
-        'DOI in the format "10.NNNN/suffix", e.g. "10.1038/nature12373". A resolver-wrapped form — "https://doi.org/10.1038/nature12373", "https://dx.doi.org/…", "doi:10.1038/nature12373" — is accepted and unwrapped.',
+        'DOI in the format "10.NNNN/suffix", e.g. "10.1038/nature12373". A resolver-wrapped form — "https://doi.org/10.1038/nature12373", "https://dx.doi.org/…", "doi:10.1038/nature12373" — is accepted and unwrapped. If a DOI ending in sentence punctuation (.,;:,"\' or an unbalanced ) or ]) is not found, the tool retries once without that punctuation and says so in notice.',
       ),
     offset: z
       .number()
@@ -109,15 +114,11 @@ export const getReferencesTool = tool('crossref_get_references', {
       .describe(
         'Zero-based index of the first reference to return. Pass the nextOffset value from the previous response to continue through a long reference list.',
       ),
-    limit: z
-      .number()
-      .int()
-      .min(1)
-      .max(ENTRY_LIMIT_CEILING)
-      .default(100)
-      .describe(
-        `Maximum number of references to return in one page (1–${GET_REFERENCES_LIMIT_CAP} per call, default 100). A larger value, up to ${ENTRY_LIMIT_CEILING}, returns ${GET_REFERENCES_LIMIT_CAP} and says so in notice; nextOffset continues after the references returned. Most works fit in a single page; bibliography records can carry tens of thousands.`,
-      ),
+    limit: pageSizeSchema(1, GET_REFERENCES_LIMIT_CAP, 100).describe(
+      isClampLimitsEnabled()
+        ? `Maximum number of references to return in one page (1–${GET_REFERENCES_LIMIT_CAP} per call, default 100). A larger value returns ${GET_REFERENCES_LIMIT_CAP} and says so in notice; nextOffset continues after the references returned. Most works fit in a single page; bibliography records can carry tens of thousands.`
+        : `Maximum number of references to return in one page (1–${GET_REFERENCES_LIMIT_CAP} per call, default 100); nextOffset continues after the references returned. Most works fit in a single page; bibliography records can carry tens of thousands.`,
+    ),
   }),
 
   output: z.object({
@@ -146,7 +147,9 @@ export const getReferencesTool = tool('crossref_get_references', {
       .string()
       .optional()
       .describe(
-        'Coverage guidance when no references are indexed, a range explanation when the requested offset is past the end of the list, or which references this page covers and the offset that reaches the next ones. Leads with the value requested and the cap applied when limit was above its per-call cap. Absent on a page that holds the whole list with limit within its cap.',
+        isClampLimitsEnabled()
+          ? 'When trailing sentence punctuation was stripped on a 404 retry, the original and retried DOI. Then, when the requested DOI is aliased to a prime DOI in Crossref, that alias redirect. Then, when limit was above its per-call cap, the value requested and the cap applied. Then coverage guidance when no references are indexed, a range explanation when the requested offset is past the end of the list, or which references this page covers and the offset that reaches the next ones. All share this one string when more than one applies. Absent on a page that holds the whole list with no retry, alias, or limit clamp.'
+          : 'When trailing sentence punctuation was stripped on a 404 retry, the original and retried DOI. Then, when the requested DOI is aliased to a prime DOI in Crossref, that alias redirect. Then coverage guidance when no references are indexed, a range explanation when the requested offset is past the end of the list, or which references this page covers and the offset that reaches the next ones. All share this one string when more than one applies. Absent on a page that holds the whole list with no retry or alias.',
       ),
   },
 
@@ -169,60 +172,72 @@ export const getReferencesTool = tool('crossref_get_references', {
     const doi = normalizeDoi(input.doi);
     /**
      * Clamped once, here, so the slice, nextOffset, and the `cap` enrichment read the page size
-     * used. `notice` is last-wins, so the clamp disclosure leads whichever notice this page writes.
+     * used. All notices share one `notices[]` list so retry, alias, clamp, and branch notices
+     * compose without overwriting each other.
      */
-    const limitClamp = clampPageSize('limit', input.limit, GET_REFERENCES_LIMIT_CAP);
+    const limitClamp = clampPageSize('limit', input.limit, GET_REFERENCES_LIMIT_CAP, {
+      tool: 'crossref_get_references',
+      log: ctx.log,
+    });
     const limit = limitClamp.value;
-    const withClamp = (text: string) => (limitClamp.notice ? `${limitClamp.notice} ${text}` : text);
     ctx.log.info('Fetching references', { doi });
     const svc = getCrossrefService();
-    const raw = await svc.getWork(doi, ctx);
+    const resolved = await resolveWorkWithPunctuationRetry(svc, doi, ctx);
 
-    if (!raw) {
+    if (!resolved.found) {
       const detail = notFoundDetail({
         subject: 'doi',
         message: `No Crossref record for DOI: ${doi}`,
         recovery: ctx.recoveryFor('doi_not_found').recovery.hint,
-        lookup: await svc.getDoiRegistration(doi, ctx),
+        lookup: resolved.lookup,
+        lookupDoi: resolved.lookupDoi,
       });
       throw ctx.fail('doi_not_found', detail.message, { doi, ...detail.data });
     }
 
-    if (!raw.reference || raw.reference.length === 0) {
-      ctx.enrich.notice(
-        withClamp(
-          'No reference list indexed for this work. Coverage varies by publisher and era; ' +
-            'pre-2000 works and non-participating publishers often have no indexed references. ' +
-            'Try OpenAlex for alternative reference data.',
-        ),
+    const { raw, resolvedDoi, retriedFrom } = resolved;
+    const notices: string[] = [];
+    if (retriedFrom) {
+      notices.push(
+        `No Crossref record was found for ${retriedFrom}; retried without trailing punctuation as ${resolvedDoi}.`,
       );
+    }
+    if (raw.DOI.toLowerCase() !== resolvedDoi.toLowerCase()) {
+      notices.push(`Crossref has aliased ${resolvedDoi} to ${raw.DOI}; this is that DOI's record.`);
+    }
+    if (limitClamp.notice) notices.push(limitClamp.notice);
+
+    if (!raw.reference || raw.reference.length === 0) {
+      notices.push(
+        'No reference list indexed for this work. Coverage varies by publisher and era; pre-2000 works and non-participating publishers often have no indexed references. Try OpenAlex for alternative reference data.',
+      );
+      ctx.enrich.notice(notices.join(' '));
       return { doi: raw.DOI, referenceCount: 0, offset: input.offset, references: [] };
     }
 
     const total = raw.reference.length;
     if (input.offset >= total) {
-      ctx.enrich.notice(
-        withClamp(
-          `Offset ${input.offset} is past the end of this reference list (${total} references). ` +
-            `Request an offset below ${total}.`,
-        ),
+      notices.push(
+        `Offset ${input.offset} is past the end of this reference list (${total} references). Request an offset below ${total}.`,
       );
+      ctx.enrich.notice(notices.join(' '));
       return { doi: raw.DOI, referenceCount: total, offset: input.offset, references: [] };
     }
 
     const page = raw.reference.slice(input.offset, input.offset + limit);
     const nextOffset = input.offset + page.length;
     if (nextOffset < total) {
+      notices.push(
+        `Showing references ${input.offset + 1}–${nextOffset} of ${total}. Call again with offset=${nextOffset} for the next page.`,
+      );
       ctx.enrich({ nextOffset });
       ctx.enrich.truncated({
         shown: page.length,
         cap: limit,
-        guidance: withClamp(
-          `Showing references ${input.offset + 1}–${nextOffset} of ${total}. Call again with offset=${nextOffset} for the next page.`,
-        ),
+        guidance: notices.join(' '),
       });
-    } else if (limitClamp.notice) {
-      ctx.enrich.notice(limitClamp.notice);
+    } else if (notices.length > 0) {
+      ctx.enrich.notice(notices.join(' '));
     }
 
     /**

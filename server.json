@@ -42,6 +42,13 @@
           "default": "10000"
         },
         {
+          "name": "CROSSREF_CLAMP_LIMITS",
+          "description": "Clamp oversized page-size inputs (rows, authorLimit, limit) to their per-call caps with a notice instead of rejecting them at schema validation.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "true"
+        },
+        {
           "name": "MCP_LOG_LEVEL",
           "description": "Sets the minimum log level for output (e.g., 'debug', 'info', 'warn').",
           "format": "string",
@@ -85,6 +92,13 @@
           "format": "string",
           "isRequired": false,
           "default": "10000"
+        },
+        {
+          "name": "CROSSREF_CLAMP_LIMITS",
+          "description": "Clamp oversized page-size inputs (rows, authorLimit, limit) to their per-call caps with a notice instead of rejecting them at schema validation.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "true"
         },
         {
           "name": "MCP_HTTP_HOST",

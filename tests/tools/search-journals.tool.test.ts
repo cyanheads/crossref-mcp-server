@@ -1177,12 +1177,13 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
     expect(contentText(result.content)).not.toContain('per-call cap');
   });
 
-  it('states one 1–1000 range for rows and no per-call cap in the rows or notice descriptions', () => {
+  it('states the 1–1000 cap and clamp notice in the rows and notice descriptions', () => {
     const rows = searchJournalsTool.input.shape.rows.description ?? '';
-    expect(rows).toContain('(1–1000, default 10)');
-    expect(rows).not.toMatch(/\b500\b|per-call|notice/);
+    expect(rows).toContain('1–1000 per call, default 10');
+    expect(rows).toContain('returns 1000 and says so in notice');
+    expect(rows).not.toMatch(/\b500\b/);
     const notice = searchJournalsTool.enrichment?.notice?.description ?? '';
-    expect(notice).not.toContain('per-call cap');
+    expect(notice).toContain('a rows value above the 1000 per-call cap');
     expect(notice).toContain('so the page lists every journal unfiltered. Absent otherwise.');
   });
 
@@ -1313,6 +1314,81 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
       'works_offset 9550 + rows 501 would pass the 10000 ceiling Crossref puts on works_offset + rows on a journal works list, so 450 was applied — the last works page reachable by works_offset, and 90000 works exist. Re-run with works_cursor="*" and chain nextWorksCursor to read the whole list; the walk restarts at the most recently registered work and runs by registration date, not publication date.',
     );
     expect(notice).not.toContain('per-call cap');
+  });
+
+  it('clamps rows > 1000 to 1000 on title queries with notice on both surfaces', async () => {
+    mockSearchJournals.mockResolvedValue(journalList(journals(1000), 2500));
+
+    const result = await runToolContract(searchJournalsTool, { query: 'journal', rows: 2000 });
+
+    expect(result.isError).toBeFalsy();
+    expect(mockSearchJournals).toHaveBeenCalledWith(
+      expect.objectContaining({ rows: 1000, offset: 0 }),
+      expect.anything(),
+    );
+    const notice = 'rows 2000 is above the per-call cap of 1000, so 1000 was applied.';
+    expect((result.structuredContent as { notice?: string }).notice).toBe(notice);
+    expect(renderedText(contentText(result.content))).toContain(notice);
+  });
+
+  it('clamps rows > 1000 on issn + include_works (offset and cursor) and folds into window cut without duplicating notice', async () => {
+    mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL], 1));
+    mockGetJournalWorks.mockResolvedValue({
+      totalResults: 90_000,
+      items: Array.from({ length: 1000 }, (_, i) => ({ DOI: `10.1038/w${i}` })),
+    });
+
+    const offsetRes = await runToolContract(searchJournalsTool, {
+      issn: '0028-0836',
+      include_works: true,
+      rows: 2000,
+    });
+    expect(offsetRes.isError).toBeFalsy();
+    expect(mockGetJournalWorks).toHaveBeenCalledWith(
+      RAW_JOURNAL.ISSN,
+      { rows: 1000, offset: 0 },
+      expect.anything(),
+    );
+    expect((offsetRes.structuredContent as { notice?: string }).notice).toBe(
+      'rows 2000 is above the per-call cap of 1000, so 1000 was applied.',
+    );
+
+    mockGetJournalWorks.mockResolvedValue({
+      totalResults: 90_000,
+      items: Array.from({ length: 500 }, (_, i) => ({ DOI: `10.1038/w${i}` })),
+    });
+    const cutRes = await runToolContract(searchJournalsTool, {
+      issn: '0028-0836',
+      include_works: true,
+      rows: 2000,
+      works_offset: 9500,
+    });
+    expect(cutRes.isError).toBeFalsy();
+    expect(mockGetJournalWorks).toHaveBeenCalledWith(
+      RAW_JOURNAL.ISSN,
+      { rows: 500, offset: 9500 },
+      expect.anything(),
+    );
+    const cutNotice = (cutRes.structuredContent as { notice?: string }).notice ?? '';
+    expect(cutNotice).toContain(
+      'rows 2000 is above the per-call cap of 1000, and works_offset 9500 + 1000 would pass the 10000 ceiling Crossref puts on works_offset + rows on a journal works list, so 500 was applied',
+    );
+    expect(cutNotice.match(/is above the per-call cap/g)).toHaveLength(1);
+  });
+
+  it('ignores rows > 1000 on a single-record issn lookup without include_works (no notice or clamp log)', async () => {
+    mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL], 1));
+    const ctx = createMockContext({ errors: searchJournalsTool.errors });
+    const infoSpy = vi.spyOn(ctx.log, 'info');
+
+    const input = searchJournalsTool.input.parse({ issn: '0028-0836', rows: 2000 });
+    await searchJournalsTool.handler(input, ctx);
+
+    expect(getEnrichment(ctx).notice).toBeUndefined();
+    expect(infoSpy).not.toHaveBeenCalledWith(
+      'Clamped page-size input to per-call cap',
+      expect.anything(),
+    );
   });
 });
 

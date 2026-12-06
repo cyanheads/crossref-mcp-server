@@ -51,6 +51,7 @@ const DEFAULT_SELECT = [
   'publisher',
   'member',
   'is-referenced-by-count',
+  'references-count',
   'score',
   'abstract',
   'volume',
@@ -154,6 +155,63 @@ describe('crossref_search_works fields', () => {
       articleNumber: '1234',
     });
     expect(textOf(result)).toContain('**Article number:** 1234');
+  });
+
+  it('projects references-count (positive, zero, and omitted on grants) on both surfaces', async () => {
+    http.route({
+      match: WORKS,
+      respond: () =>
+        workList([
+          { DOI: '10.1002/cl2.1367', 'references-count': 5072 },
+          { DOI: '10.1000/book0', 'references-count': 0 },
+          { DOI: '10.55776/p37291' },
+        ]),
+    });
+
+    const result = await runToolContract(searchWorksTool, {
+      query: 'systematic review',
+      fields: ['references-count'],
+      rows: 3,
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(selected()).toEqual(['DOI', 'references-count']);
+    const works = (result.structuredContent as { works: WorkOut[] }).works;
+    expect(works).toEqual([
+      { doi: '10.1002/cl2.1367', referencesCount: 5072 },
+      { doi: '10.1000/book0', referencesCount: 0 },
+      { doi: '10.55776/p37291' },
+    ]);
+    expect(Object.hasOwn(works[2] ?? {}, 'referencesCount')).toBe(false);
+    const text = textOf(result);
+    expect(text).toContain('**References:** 5072');
+    expect(text).toContain('**References:** 0');
+    expect(text.match(/\*\*References:\*\*/g)).toHaveLength(2);
+  });
+
+  it('renders **References:** directly after **Cited by:** and documents all sort options', async () => {
+    http.route({
+      match: WORKS,
+      respond: () =>
+        workList([
+          {
+            DOI: '10.1002/cl2.1367',
+            title: ['A systematic review'],
+            'is-referenced-by-count': 42,
+            'references-count': 5072,
+          },
+        ]),
+    });
+
+    const result = await runToolContract(searchWorksTool, { query: 'systematic review', rows: 1 });
+    expect(result.isError).toBeFalsy();
+    expect(textOf(result)).toContain('**Cited by:** 42\n**References:** 5072');
+    expect(searchWorksTool.input.shape.fields.description).toContain(
+      'references-count → referencesCount',
+    );
+    for (const sort of ['references-count', 'published-print', 'published-online', 'updated']) {
+      expect(searchWorksTool.description).toContain(sort);
+    }
   });
 
   /**

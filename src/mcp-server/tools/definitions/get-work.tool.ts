@@ -24,8 +24,9 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { mdText, mdTextAtLineStart, mdTextInHeading } from '@/mcp-server/tools/markdown-text.js';
 import {
   clampPageSize,
-  ENTRY_LIMIT_CEILING,
   GET_WORK_LIMIT_CAP,
+  isClampLimitsEnabled,
+  pageSizeSchema,
 } from '@/mcp-server/tools/page-size.js';
 import { notFoundDetail } from '@/mcp-server/tools/registration-agency.js';
 import {
@@ -78,6 +79,7 @@ import {
   PUBLISHED_VERSION_ROWS,
   type PublishedVersionsLookup,
   type PublishedVersion as RawPublishedVersion,
+  resolveWorkWithPunctuationRetry,
 } from '@/services/crossref/crossref-service.js';
 import { formatDateParts, resolveWorkDate } from '@/services/crossref/date-parts.js';
 import {
@@ -208,7 +210,7 @@ export const getWorkTool = tool('crossref_get_work', {
           'DOI must be "10." followed by 4–9 digits and a slash, e.g. "10.1038/nature12373", optionally wrapped in its resolver ("https://doi.org/…", "doi:…").',
       })
       .describe(
-        'DOI in the format "10.NNNN/suffix", e.g. "10.1038/nature12373". A resolver-wrapped form — "https://doi.org/10.1038/nature12373", "https://dx.doi.org/…", "doi:10.1038/nature12373" — is accepted and unwrapped.',
+        'DOI in the format "10.NNNN/suffix", e.g. "10.1038/nature12373". A resolver-wrapped form — "https://doi.org/10.1038/nature12373", "https://dx.doi.org/…", "doi:10.1038/nature12373" — is accepted and unwrapped. If a DOI ending in sentence punctuation (.,;:,"\' or an unbalanced ) or ]) is not found, the tool retries once without that punctuation and says so in notice.',
       ),
     offset: z
       .number()
@@ -218,19 +220,21 @@ export const getWorkTool = tool('crossref_get_work', {
       .describe(
         'Zero-based index of the first author to return — on a grant, which deposits no authors, the first investigator, counted across its projects in deposited order. Pass the nextOffset value from the previous response to continue through a long list. Only the author and investigator lists are paged; every other field of the record, lead and co-lead investigators included, is returned in full on every page.',
       ),
-    limit: z
-      .number()
-      .int()
-      .min(1)
-      .max(ENTRY_LIMIT_CEILING)
-      .default(25)
-      .describe(
-        `Maximum number of authors — on a grant, investigators — to return in one page (1–${GET_WORK_LIMIT_CAP} per call, default 25). A larger value, up to ${ENTRY_LIMIT_CEILING}, returns ${GET_WORK_LIMIT_CAP} and says so in notice; nextOffset continues after the entries returned. Ordinary records fit in a single page; large-collaboration papers in particle physics and genomics deposit thousands of authors, and some grants hundreds of investigators.`,
-      ),
+    limit: pageSizeSchema(1, GET_WORK_LIMIT_CAP, 25).describe(
+      isClampLimitsEnabled()
+        ? `Maximum number of authors — on a grant, investigators — to return in one page (1–${GET_WORK_LIMIT_CAP} per call, default 25). A larger value returns ${GET_WORK_LIMIT_CAP} and says so in notice; nextOffset continues after the entries returned. Ordinary records fit in a single page; large-collaboration papers in particle physics and genomics deposit thousands of authors, and some grants hundreds of investigators.`
+        : `Maximum number of authors — on a grant, investigators — to return in one page (1–${GET_WORK_LIMIT_CAP} per call, default 25); nextOffset continues after the entries returned. Ordinary records fit in a single page; large-collaboration papers in particle physics and genomics deposit thousands of authors, and some grants hundreds of investigators.`,
+    ),
   }),
 
   output: z.object({
     doi: z.string().describe('Canonical DOI'),
+    aliases: z
+      .array(z.string())
+      .optional()
+      .describe(
+        'Retired DOIs that Crossref has aliased to this prime DOI, as deposited. Omitted when the record carries none.',
+      ),
     title: z.string().optional().describe('Work title'),
     subtitle: z.string().optional().describe('Subtitle when present'),
     type: z
@@ -274,13 +278,13 @@ export const getWorkTool = tool('crossref_get_work', {
       .array(RelationSchema)
       .optional()
       .describe(
-        "Related identifiers — preprints and published versions, other versions, reviews, supplements, parts — grouped by relation type, identifier type, and asserting party, groups in Crossref's order and ids in deposited order. Returned whole. Omitted when the record deposits none. A preprint's own record can leave out its published version while the article's record still names the preprint: on a posted-content preprint, publishedVersions lists the works whose records name it, which crossref_search_works also finds with the filter relation.type has-preprint and relation.object this record's DOI.",
+        "Related identifiers — preprints and published versions, other versions, reviews, supplements, parts — grouped by relation type, identifier type, and asserting party, groups in Crossref's order and ids in deposited order. Returned whole. Omitted when the record deposits none. A preprint's own record can leave out its published version while the article's record still names the preprint: on a posted-content preprint, publishedVersions lists the works whose records name it in has-preprint, which crossref_search_works also finds with filter relation.type has-preprint and relation.object the preprint DOI (Crossref matches relation.object case-sensitively).",
       ),
     publishedVersions: z
       .array(PublishedVersionSchema)
       .optional()
       .describe(
-        `On a posted-content record of subtype preprint, the works whose own records name it in has-preprint — its published version, usually one article — read by a second request. At most ${PUBLISHED_VERSION_ROWS}: when more name it, notice gives the total and the crossref_search_works filter that lists every one. An empty list means no Crossref record names this preprint. Omitted on every other record, and when the lookup failed, which notice then says — an absent list never means no published version. A work here can also appear in relations, which reads this record's own deposit; the two lists are separate deposits and neither is deduplicated against the other.`,
+        `On a posted-content record of subtype preprint, the works whose own records name it in has-preprint — its published version, usually one article — read by a second request that ORs Crossref's lowercased DOI with the caller's spelling when they differ only in case. At most ${PUBLISHED_VERSION_ROWS}: when more name it, notice gives the total and the crossref_search_works filter that lists every one. An empty list means no match for the searched spelling(s) — Crossref matches relation.object case-sensitively, so a deposit spelling the preprint DOI in another letter case is not found, which notice states. Omitted on every other record, and when the lookup failed, which notice then says — an absent list never means no published version. A work here can also appear in relations, which reads this record's own deposit; the two lists are separate deposits and neither is deduplicated against the other.`,
       ),
     abstract: z
       .string()
@@ -380,7 +384,9 @@ export const getWorkTool = tool('crossref_get_work', {
       .string()
       .optional()
       .describe(
-        `When updatedBy is present, the update types Crossref records for this work with the source of each, and where the notice is read. Then, on a posted-content preprint, that the published-version lookup failed and publishedVersions is omitted, or that more than ${PUBLISHED_VERSION_ROWS} works name the preprint, with the total — either way naming the crossref_search_works filter that runs the lookup. Then, when limit was above its per-call cap, the value requested and the cap applied. Then which authors — on a grant, which investigators — this page covers and the offset that reaches the next ones, or an explanation when the requested offset is past the end of the list. All share this one string when more than one applies. Absent when the page holds the whole list, no update is recorded, any published-version lookup returned every work naming the preprint, and limit was within its cap.`,
+        isClampLimitsEnabled()
+          ? `When trailing sentence punctuation was stripped on a 404 retry, the original and retried DOI. Then, when the requested DOI is aliased to a prime DOI in Crossref, that alias redirect. Then, when updatedBy is present, the update types Crossref records for this work with the source of each, and where the notice is read. Then, on a posted-content preprint, that the published-version lookup failed and publishedVersions is omitted, that more than ${PUBLISHED_VERSION_ROWS} works name the preprint (with the total and the crossref_search_works filter), or that no published version matched the searched spelling(s) under Crossref's case-sensitive relation.object filter. Then, when limit was above its per-call cap, the value requested and the cap applied. Then which authors — on a grant, which investigators — this page covers and the offset that reaches the next ones, or an explanation when the requested offset is past the end of the list. All share this one string when more than one applies. Absent when the page holds the whole list, no retry or alias occurred, no update is recorded, any published-version lookup returned at least one work within the cap, and limit was within its cap.`
+          : `When trailing sentence punctuation was stripped on a 404 retry, the original and retried DOI. Then, when the requested DOI is aliased to a prime DOI in Crossref, that alias redirect. Then, when updatedBy is present, the update types Crossref records for this work with the source of each, and where the notice is read. Then, on a posted-content preprint, that the published-version lookup failed and publishedVersions is omitted, that more than ${PUBLISHED_VERSION_ROWS} works name the preprint (with the total and the crossref_search_works filter), or that no published version matched the searched spelling(s) under Crossref's case-sensitive relation.object filter. Then which authors — on a grant, which investigators — this page covers and the offset that reaches the next ones, or an explanation when the requested offset is past the end of the list. All share this one string when more than one applies. Absent when the page holds the whole list, no retry or alias occurred, no update is recorded, and any published-version lookup returned at least one work within the cap.`,
       ),
   },
 
@@ -402,30 +408,40 @@ export const getWorkTool = tool('crossref_get_work', {
      */
     const doi = normalizeDoi(input.doi);
     // Clamped once, here, so the author slice, nextOffset, and the `cap` enrichment read the page size used.
-    const limitClamp = clampPageSize('limit', input.limit, GET_WORK_LIMIT_CAP);
+    const limitClamp = clampPageSize('limit', input.limit, GET_WORK_LIMIT_CAP, {
+      tool: 'crossref_get_work',
+      log: ctx.log,
+    });
     const limit = limitClamp.value;
     ctx.log.info('Resolving DOI', { doi });
     const svc = getCrossrefService();
-    const raw = await svc.getWork(doi, ctx);
-    if (!raw) {
+    const resolved = await resolveWorkWithPunctuationRetry(svc, doi, ctx);
+    if (!resolved.found) {
       const detail = notFoundDetail({
         subject: 'doi',
         message: `No Crossref record for DOI: ${doi}`,
         recovery: ctx.recoveryFor('doi_not_found').recovery.hint,
-        lookup: await svc.getDoiRegistration(doi, ctx),
+        lookup: resolved.lookup,
+        lookupDoi: resolved.lookupDoi,
       });
       throw ctx.fail('doi_not_found', detail.message, { doi, ...detail.data });
     }
+    const { raw, resolvedDoi, retriedFrom } = resolved;
     /**
      * A preprint's published version can be missing from its own record while the article's
      * record names it, so a preprint costs one more request. Gated on the subtype as well as the
      * type: every work Crossref holds a `has-preprint` link to is a posted-content preprint, and
-     * other posted content (supplementary material, blogs) gains nothing from the lookup. The
-     * record's own DOI is sent, not the caller's spelling of it — see `getPublishedVersions`.
+     * other posted content (supplementary material, blogs) gains nothing from the lookup.
+     * `relation.object` matches case-sensitively, so OR Crossref's lowercased `raw.DOI` with
+     * `resolvedDoi` when they differ only in letter case (never an unrelated alias spelling).
      */
+    const publishedSpellings =
+      resolvedDoi !== raw.DOI && resolvedDoi.toLowerCase() === raw.DOI.toLowerCase()
+        ? [raw.DOI, resolvedDoi]
+        : [raw.DOI];
     const publishedLookup =
       raw.type === 'posted-content' && raw.subtype === 'preprint'
-        ? await svc.getPublishedVersions(raw.DOI, ctx)
+        ? await svc.getPublishedVersions(publishedSpellings, ctx)
         : undefined;
 
     const title = raw.title?.[0] !== undefined ? normalizeMarkupText(raw.title[0]) : undefined;
@@ -486,8 +502,17 @@ export const getWorkTool = tool('crossref_get_work', {
      * The published-version text follows it, since it too is about what the record says.
      */
     const notices: string[] = [];
+    if (retriedFrom) {
+      notices.push(
+        `No Crossref record was found for ${retriedFrom}; retried without trailing punctuation as ${resolvedDoi}.`,
+      );
+    }
+    if (raw.DOI.toLowerCase() !== resolvedDoi.toLowerCase()) {
+      notices.push(`Crossref has aliased ${resolvedDoi} to ${raw.DOI}; this is that DOI's record.`);
+    }
     if (updates.updatedBy) notices.push(updateNotice(updates.updatedBy, raw.DOI));
-    const lookupNotice = publishedLookup && publishedVersionsNotice(publishedLookup, raw.DOI);
+    const lookupNotice =
+      publishedLookup && publishedVersionsNotice(publishedLookup, publishedSpellings);
     if (lookupNotice) notices.push(lookupNotice);
     if (limitClamp.notice) notices.push(limitClamp.notice);
     // A list run past its end is news only when no list has entries on this page.
@@ -513,6 +538,7 @@ export const getWorkTool = tool('crossref_get_work', {
 
     return {
       doi: raw.DOI,
+      ...(raw.aliases?.length && { aliases: raw.aliases }),
       ...(title !== undefined && { title }),
       ...(subtitle !== undefined && { subtitle }),
       ...(raw.type != null && { type: raw.type }),
@@ -571,13 +597,21 @@ export const getWorkTool = tool('crossref_get_work', {
     const type = result.type ? ` | **Type:** ${result.type}` : '';
     const subtype = result.subtype !== undefined ? ` | **Subtype:** ${mdText(result.subtype)}` : '';
     lines.push(`**DOI:** ${result.doi}${type}${subtype}`);
+    if (result.aliases?.length) lines.push(`**Aliases:** ${result.aliases.join(', ')}`);
     lines.push(...grantLines(result), ...reviewLines(result));
     if (result.publisher) lines.push(`**Publisher:** ${mdText(result.publisher)}`);
     if (result.memberId !== undefined) lines.push(`**Member ID:** ${result.memberId}`);
     if (result.institutions) lines.push(...result.institutions.map(institutionLine));
     if (result.degree) lines.push(`**Degree:** ${result.degree.map(mdText).join(', ')}`);
-    if (result.containerTitles?.length)
-      lines.push(`**Journal/Container:** ${result.containerTitles.map(mdText).join(' | ')}`);
+    const containers = result.containerTitles?.length
+      ? result.containerTitle && !result.containerTitles.includes(result.containerTitle)
+        ? [result.containerTitle, ...result.containerTitles]
+        : result.containerTitles
+      : result.containerTitle
+        ? [result.containerTitle]
+        : [];
+    if (containers.length)
+      lines.push(`**Journal/Container:** ${containers.map(mdText).join(' | ')}`);
     if (result.groupTitle !== undefined) lines.push(`**Group:** ${mdText(result.groupTitle)}`);
     const locators = locatorLine(result);
     if (locators) lines.push(locators);
@@ -790,9 +824,7 @@ function normalizePublishedVersion(work: RawPublishedVersion): PublishedVersion 
  */
 function publishedVersionsSection(versions: PublishedVersion[]): string[] {
   if (versions.length === 0) {
-    return [
-      '**Published versions:** none found — no Crossref record names this work in has-preprint',
-    ];
+    return ['**Published versions:** none found'];
   }
   return [
     '**Published versions:**',
@@ -805,17 +837,30 @@ function publishedVersionsSection(versions: PublishedVersion[]): string[] {
 }
 
 /**
- * The notice text the published-version lookup adds: that it failed, or that more works name the
+ * The notice text the published-version lookup adds: that it failed, that more works name the
  * preprint than it returned — each with the crossref_search_works filter that runs the same
- * lookup, which pages past the cap. Nothing for an answer that holds every work naming it.
+ * lookup, which pages past the cap — or that no match was found for the searched spelling(s)
+ * under Crossref's case-sensitive relation.object filter. Nothing when at least one work was
+ * found within the cap.
  */
-function publishedVersionsNotice(lookup: PublishedVersionsLookup, doi: string): string | undefined {
-  const filter = JSON.stringify({ 'relation.type': 'has-preprint', 'relation.object': doi });
+function publishedVersionsNotice(
+  lookup: PublishedVersionsLookup,
+  spellings: readonly string[],
+): string | undefined {
+  const filter = JSON.stringify({
+    'relation.type': 'has-preprint',
+    'relation.object': spellings.join(',relation.object:'),
+  });
   if (lookup.kind === 'failed') {
     return `The lookup for this preprint's published versions failed, so publishedVersions is omitted — which does not mean it has none. crossref_search_works with filter ${filter} runs the same lookup.`;
   }
-  if (lookup.total <= lookup.works.length) return;
-  return `${lookup.total} works name this preprint in has-preprint; publishedVersions holds the first ${lookup.works.length}. crossref_search_works with filter ${filter} lists every one.`;
+  if (lookup.total > lookup.works.length) {
+    return `${lookup.total} works name this preprint in has-preprint; publishedVersions holds the first ${lookup.works.length}. crossref_search_works with filter ${filter} lists every one.`;
+  }
+  if (lookup.works.length === 0) {
+    return `No published version was found matching relation.object ${spellings.join(' or ')}; Crossref's relation.object filter matches case-sensitively, so a deposit spelling the preprint DOI in another letter case is not found.`;
+  }
+  return undefined;
 }
 
 /**

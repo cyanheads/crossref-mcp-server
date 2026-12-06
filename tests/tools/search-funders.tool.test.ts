@@ -1275,9 +1275,9 @@ describe('searchFundersTool offset-ceiling recipes', () => {
  * passed it refused. A pair 0.5.0 answered is answered here with at least as many records.
  */
 describe('searchFundersTool offset windows', () => {
-  type Notice = 'none' | 'last' | 'cut';
-  // [offset - ceiling, rows, applied (null: refused; 'invalid': schema), next - ceiling (null: withheld), notice, 0.5.0 applied]
-  type Row = [number, number, number | null | 'invalid', number | null, Notice, number | null];
+  type Notice = 'none' | 'last' | 'cut' | 'cap+cut';
+  // [offset - ceiling, rows, applied (null: refused), next - ceiling (null: withheld), notice, 0.5.0 applied]
+  type Row = [number, number, number | null, number | null, Notice, number | null];
   const WINDOW: Row[] = [
     [-1, 1, 1, null, 'last', 1],
     [-1, 100, 1, null, 'cut', null],
@@ -1295,13 +1295,11 @@ describe('searchFundersTool offset windows', () => {
     [-101, 100, 100, -1, 'none', 100],
     [-101, 101, 101, null, 'last', 100],
     [-101, 1000, 101, null, 'cut', 100],
-    ...[1, 100, 101, 1000].flatMap((rows): Row[] => [
+    ...[1, 100, 101, 1000, 1001].flatMap((rows): Row[] => [
       [0, rows, null, null, 'none', null],
       [1, rows, null, null, 'none', null],
     ]),
-    ...[-1, -50, -100, -101, 0, 1].map(
-      (delta): Row => [delta, 1001, 'invalid', null, 'none', null],
-    ),
+    ...[-1, -50, -100, -101].map((delta): Row => [delta, 1001, -delta, null, 'cap+cut', null]),
   ];
   const works = (count: number) =>
     Array.from({ length: count }, (_, i) => ({ DOI: `10.5555/f${i}` }));
@@ -1337,11 +1335,6 @@ describe('searchFundersTool offset windows', () => {
         const result = await runToolContract(searchFundersTool, { query: 'council', rows, offset });
         const structured = result.structuredContent as Structured;
 
-        if (applied === 'invalid') {
-          expect(structured.error?.code).toBe(JsonRpcErrorCode.InvalidParams);
-          expect(mockSearchFunders).not.toHaveBeenCalled();
-          return;
-        }
         if (applied === null) {
           expect(structured.error?.data?.reason).toBe('offset_too_large');
           expect(mockSearchFunders).not.toHaveBeenCalled();
@@ -1359,6 +1352,7 @@ describe('searchFundersTool offset windows', () => {
           none: undefined,
           last: 'This is the last funder page reachable by offset — Crossref caps offset + rows at 100000 on funder search and 200000 funders matched. Narrow the query to bring the rest into reach.',
           cut: `offset ${offset} + rows ${rows} would pass the 100000 ceiling Crossref puts on offset + rows on funder name search, so ${applied} was applied — ${ROUTE}`,
+          'cap+cut': `rows ${rows} is above the per-call cap of 1000, and offset ${offset} + 1000 would pass the 100000 ceiling Crossref puts on offset + rows on funder name search, so ${applied} was applied — ${ROUTE}`,
         }[notice];
         expect(structured.notice).toBe(expected);
       },
@@ -1433,11 +1427,6 @@ describe('searchFundersTool offset windows', () => {
         });
         const structured = result.structuredContent as Structured;
 
-        if (applied === 'invalid') {
-          expect(structured.error?.code).toBe(JsonRpcErrorCode.InvalidParams);
-          expect(mockSearchFunders).not.toHaveBeenCalled();
-          return;
-        }
         if (applied === null) {
           expect(structured.error?.data?.reason).toBe('works_offset_too_large');
           expect(mockSearchFunders).not.toHaveBeenCalled();
@@ -1458,6 +1447,7 @@ describe('searchFundersTool offset windows', () => {
           none: undefined,
           last: 'This is the last works page reachable by works_offset — Crossref caps works_offset + rows at 10000 on a funded-works list and 250000 works exist. Re-run with works_cursor="*" and chain nextWorksCursor to read the whole list; the walk restarts at the most recently registered work and runs by registration date, not publication date.',
           cut: `works_offset ${worksOffset} + rows ${rows} would pass the 10000 ceiling Crossref puts on works_offset + rows on a funded-works list, so ${applied} was applied — ${ROUTE}`,
+          'cap+cut': `rows ${rows} is above the per-call cap of 1000, and works_offset ${worksOffset} + 1000 would pass the 10000 ceiling Crossref puts on works_offset + rows on a funded-works list, so ${applied} was applied — ${ROUTE}`,
         }[notice];
         expect(structured.notice).toBe(expected);
       },
@@ -1480,6 +1470,47 @@ describe('searchFundersTool offset windows', () => {
       expect(lines.some((line) => line.endsWith(notice))).toBe(true);
       expect(structured.fundedWorks).toHaveLength(50);
       for (const work of structured.fundedWorks) expect(lines).toContain(`DOI: ${work.doi}`);
+    });
+
+    it('clamps rows > 1000 on name query and funder_doi + include_works, and ignores rows on single-record funder_doi lookup', async () => {
+      mockSearchFunders.mockResolvedValue(funderList(named(1000), 2500));
+      const nameRes = await runToolContract(searchFundersTool, { query: 'NIH', rows: 2000 });
+      expect(nameRes.isError).toBeFalsy();
+      expect(mockSearchFunders).toHaveBeenCalledWith(
+        expect.objectContaining({ rows: 1000, offset: 0 }),
+        expect.anything(),
+      );
+      const clampNotice = 'rows 2000 is above the per-call cap of 1000, so 1000 was applied.';
+      expect((nameRes.structuredContent as Structured).notice).toBe(clampNotice);
+      expect(renderedText(contentText(nameRes.content))).toContain(clampNotice);
+
+      mockSearchFunders.mockResolvedValue(funderList([RAW_FUNDER], 1));
+      mockGetFunderWorks.mockResolvedValue({
+        totalResults: 250_000,
+        items: works(1000),
+      });
+      const worksRes = await runToolContract(searchFundersTool, {
+        funder_doi: '100000001',
+        include_works: true,
+        rows: 2000,
+      });
+      expect(worksRes.isError).toBeFalsy();
+      expect(mockGetFunderWorks).toHaveBeenCalledWith(
+        '100000001',
+        { rows: 1000, offset: 0 },
+        expect.anything(),
+      );
+      expect((worksRes.structuredContent as Structured).notice).toBe(clampNotice);
+
+      const ctx = createMockContext({ errors: searchFundersTool.errors });
+      const infoSpy = vi.spyOn(ctx.log, 'info');
+      const parsed = searchFundersTool.input.parse({ funder_doi: '100000001', rows: 2000 });
+      await searchFundersTool.handler(parsed, ctx);
+      expect(getEnrichment(ctx).notice).toBeUndefined();
+      expect(infoSpy).not.toHaveBeenCalledWith(
+        'Clamped page-size input to per-call cap',
+        expect.anything(),
+      );
     });
 
     /** A cut page that ends the list has nothing past it to route to. */

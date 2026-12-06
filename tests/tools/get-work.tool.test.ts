@@ -352,6 +352,7 @@ describe('getWorkTool', () => {
   it('keeps a record whose funder is asserted by ROR instead of by name', async () => {
     mockGetWork.mockResolvedValue(
       makeRawWork({
+        DOI: '10.21468/scipostphys.19.6.157',
         funder: [
           {
             award: ['EP/S020527/1'],
@@ -393,6 +394,7 @@ describe('getWorkTool', () => {
   it('carries every identifier a funder deposits, named or not', async () => {
     mockGetWork.mockResolvedValue(
       makeRawWork({
+        DOI: '10.3390/rs18091431',
         funder: [
           {
             DOI: '10.13039/501100001809',
@@ -435,6 +437,7 @@ describe('getWorkTool', () => {
   it('keeps a record whose affiliations are asserted by ROR instead of by name', async () => {
     mockGetWork.mockResolvedValue(
       makeRawWork({
+        DOI: '10.1364/oe.503620',
         author: [
           {
             given: 'Ann M.',
@@ -480,6 +483,7 @@ describe('getWorkTool', () => {
   it('carries both a name and the ROR that resolves it onto content[]', async () => {
     mockGetWork.mockResolvedValue(
       makeRawWork({
+        DOI: '10.20868/upm.thesis.83874',
         author: [
           {
             given: 'Belén',
@@ -545,6 +549,7 @@ describe('getWorkTool', () => {
   it('names an organization the deposit identifies in no way it reads', async () => {
     mockGetWork.mockResolvedValue(
       makeRawWork({
+        DOI: '10.1000/unnamed',
         author: [{ given: 'Jane', family: 'Doe', affiliation: [{ department: ['Physics'] }] }],
         funder: [{ award: ['X-1'] }],
       }),
@@ -1064,7 +1069,9 @@ describe('getWorkTool', () => {
 
   it('returns an ordinary author list whole, with no paging disclosure', async () => {
     const ctx = createMockContext({ errors: getWorkTool.errors });
-    mockGetWork.mockResolvedValue(makeRawWork({ author: makeAuthors(11) }));
+    mockGetWork.mockResolvedValue(
+      makeRawWork({ DOI: '10.1073/pnas.0506580102', author: makeAuthors(11) }),
+    );
 
     // 11 sits under the default limit of 25 — the typical record, returned intact.
     const input = getWorkTool.input.parse({ doi: '10.1073/pnas.0506580102' });
@@ -1083,7 +1090,9 @@ describe('getWorkTool', () => {
 
   it('pages a consortium author list and discloses nextOffset on both surfaces', async () => {
     const ctx = createMockContext({ errors: getWorkTool.errors });
-    mockGetWork.mockResolvedValue(makeRawWork({ author: makeAuthors(2932) }));
+    mockGetWork.mockResolvedValue(
+      makeRawWork({ DOI: '10.1016/j.physletb.2012.08.020', author: makeAuthors(2932) }),
+    );
 
     const input = getWorkTool.input.parse({ doi: '10.1016/j.physletb.2012.08.020' });
     const result = await getWorkTool.handler(input, ctx);
@@ -1158,7 +1167,9 @@ describe('getWorkTool', () => {
   });
 
   it('carries the author paging disclosure onto content[] for a text-only client', async () => {
-    mockGetWork.mockResolvedValue(makeRawWork({ author: makeAuthors(400) }));
+    mockGetWork.mockResolvedValue(
+      makeRawWork({ DOI: '10.1016/j.physletb.2012.08.020', author: makeAuthors(400) }),
+    );
 
     const result = await runToolContract(getWorkTool, {
       doi: '10.1016/j.physletb.2012.08.020',
@@ -1259,10 +1270,10 @@ describe('getWorkTool', () => {
     );
   });
 
-  it('rejects offset and limit outside their declared ranges', () => {
+  it('rejects offset and limit outside their declared ranges and accepts oversized limit for handler clamping', () => {
     expect(() => getWorkTool.input.parse({ doi: '10.1038/x1', offset: -1 })).toThrow();
     expect(() => getWorkTool.input.parse({ doi: '10.1038/x1', limit: 0 })).toThrow();
-    expect(() => getWorkTool.input.parse({ doi: '10.1038/x1', limit: 100_001 })).toThrow();
+    expect(getWorkTool.input.parse({ doi: '10.1038/x1', limit: 200_000 }).limit).toBe(200_000);
     expect(() => getWorkTool.input.parse({ doi: '10.1038/x1', limit: 2.5 })).toThrow();
   });
 
@@ -2085,14 +2096,14 @@ describe('getWorkTool grants', () => {
 
   it('keeps the author paging notices exactly as they were', async () => {
     const pastEnd = createMockContext({ errors: getWorkTool.errors });
-    mockGetWork.mockResolvedValue(makeRawWork({ author: makeAuthors(11) }));
+    mockGetWork.mockResolvedValue(makeRawWork({ DOI: '10.1038/x', author: makeAuthors(11) }));
     await getWorkTool.handler(getWorkTool.input.parse({ doi: '10.1038/x', offset: 500 }), pastEnd);
     expect(getEnrichment(pastEnd).notice).toBe(
       'Offset 500 is past the end of this author list (11 authors). Request an offset below 11.',
     );
 
     const cut = createMockContext({ errors: getWorkTool.errors });
-    mockGetWork.mockResolvedValue(makeRawWork({ author: makeAuthors(30) }));
+    mockGetWork.mockResolvedValue(makeRawWork({ DOI: '10.1038/x', author: makeAuthors(30) }));
     await getWorkTool.handler(getWorkTool.input.parse({ doi: '10.1038/x', limit: 5 }), cut);
     expect(getEnrichment(cut)).toMatchObject({
       nextOffset: 5,
@@ -2408,14 +2419,17 @@ describe('getWorkTool published versions', () => {
     };
   }
 
-  it('asks once, with the DOI as the record spells it, and returns the works on both surfaces', async () => {
+  it('asks once, ORing raw.DOI and mixed-case caller spelling, and returns the works on both surfaces', async () => {
     mockGetWork.mockResolvedValue(makePreprint({ DOI: '10.2196/preprints.17294' }));
     mockPublishedVersions.mockResolvedValue({ kind: 'found', total: 1, works: [ARTICLE] });
 
     const { structured, lines } = await run({ doi: 'https://doi.org/10.2196/PREPRINTS.17294' });
 
     expect(mockPublishedVersions).toHaveBeenCalledTimes(1);
-    expect(mockPublishedVersions.mock.calls[0]?.[0]).toBe('10.2196/preprints.17294');
+    expect(mockPublishedVersions.mock.calls[0]?.[0]).toEqual([
+      '10.2196/preprints.17294',
+      '10.2196/PREPRINTS.17294',
+    ]);
     expect(structured.publishedVersions).toEqual([
       {
         doi: '10.1038/s41586-020-2286-9',
@@ -2433,15 +2447,23 @@ describe('getWorkTool published versions', () => {
     expect(label).toBeLessThan(lines.findIndex((line) => line.startsWith('**Authors:**')));
   });
 
-  it('returns an empty list when no work names the preprint, and says so in content[]', async () => {
+  it('returns an empty list and case-sensitivity notice on both surfaces when no work matches', async () => {
     mockGetWork.mockResolvedValue(makePreprint());
 
-    const { structured, lines } = await run();
+    const { result, structured, lines } = await run();
+    const expectedNotice = `No published version was found matching relation.object ${PREPRINT}; Crossref's relation.object filter matches case-sensitively, so a deposit spelling the preprint DOI in another letter case is not found.`;
 
     expect(structured.publishedVersions).toEqual([]);
-    expect(structured).not.toHaveProperty('notice');
-    expect(lines).toContain(
-      '**Published versions:** none found — no Crossref record names this work in has-preprint',
+    expect(structured.notice).toBe(expectedNotice);
+    expect(lines).toContain('**Published versions:** none found');
+    expect(renderedText(result.content.map(blockText).join('\n'))).toContain(expectedNotice);
+
+    // When two case-variant spellings were searched, both are named in the empty-result notice.
+    const upper = '10.1101/2020.03.22.002386X';
+    mockGetWork.mockResolvedValueOnce(makePreprint({ DOI: upper.toLowerCase() }));
+    const both = await run({ doi: upper });
+    expect(both.structured.notice).toBe(
+      `No published version was found matching relation.object ${upper.toLowerCase()} or ${upper}; Crossref's relation.object filter matches case-sensitively, so a deposit spelling the preprint DOI in another letter case is not found.`,
     );
   });
 
@@ -2585,5 +2607,280 @@ describe('getWorkTool published versions', () => {
     expect(result.structuredContent).toMatchObject({
       error: { code: JsonRpcErrorCode.RequestCancelled },
     });
+  });
+
+  it('ORs raw.DOI and mixed-case caller spelling in one lookup for a preprint (#123)', async () => {
+    const rawDoi = '10.1590/scielopreprints.4151';
+    const callerDoi = '10.1590/SciELOPreprints.4151';
+    mockGetWork.mockResolvedValue(makePreprint({ DOI: rawDoi }));
+    mockPublishedVersions.mockResolvedValue({
+      kind: 'found',
+      total: 1,
+      works: [{ DOI: '10.46471/gigabyte.62', type: 'journal-article', title: ['Published'] }],
+    });
+
+    const { structured } = await run({ doi: `https://doi.org/${callerDoi}` });
+
+    expect(mockPublishedVersions).toHaveBeenCalledTimes(1);
+    expect(mockPublishedVersions.mock.calls[0]?.[0]).toEqual([rawDoi, callerDoi]);
+    expect(structured.publishedVersions).toEqual([
+      { doi: '10.46471/gigabyte.62', type: 'journal-article', title: 'Published' },
+    ]);
+    expect(structured).not.toHaveProperty('notice');
+  });
+
+  it('sends only raw.DOI when the preprint was reached via an alias (#123 + #128)', async () => {
+    const rawDoi = '10.1590/scielopreprints.4151';
+    const aliasDoi = '10.1590/OLD-ALIAS.4151';
+    mockGetWork.mockResolvedValue(makePreprint({ DOI: rawDoi, aliases: [aliasDoi.toLowerCase()] }));
+    mockPublishedVersions.mockResolvedValue({
+      kind: 'found',
+      total: 1,
+      works: [{ DOI: '10.46471/gigabyte.62', type: 'journal-article', title: ['Published'] }],
+    });
+
+    const { structured } = await run({ doi: aliasDoi });
+
+    expect(mockPublishedVersions.mock.calls[0]?.[0]).toEqual([rawDoi]);
+    expect(structured.notice).toBe(
+      `Crossref has aliased ${aliasDoi} to ${rawDoi}; this is that DOI's record.`,
+    );
+  });
+
+  it('names both searched spellings in failed and over-cap lookup notices (#123)', async () => {
+    const rawDoi = '10.1590/scielopreprints.4151';
+    const callerDoi = '10.1590/SciELOPreprints.4151';
+    const expectedFilter = JSON.stringify({
+      'relation.type': 'has-preprint',
+      'relation.object': `${rawDoi},relation.object:${callerDoi}`,
+    });
+    mockGetWork.mockResolvedValue(makePreprint({ DOI: rawDoi }));
+
+    mockPublishedVersions.mockResolvedValueOnce({ kind: 'failed' });
+    const failed = await run({ doi: callerDoi });
+    expect(failed.structured.notice).toContain(expectedFilter);
+
+    const works = Array.from({ length: 10 }, (_, i) => ({ DOI: `10.1000/a.${i}` }));
+    mockPublishedVersions.mockResolvedValueOnce({ kind: 'found', total: 12, works });
+    const capped = await run({ doi: callerDoi });
+    expect(capped.structured.notice).toContain(expectedFilter);
+  });
+});
+
+describe('getWorkTool trailing punctuation retry (#127)', () => {
+  it('retries a 404 without trailing sentence punctuation and emits a notice on both surfaces', async () => {
+    const stripped = '10.1038/S41586-020-2649-2';
+    mockGetWork
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(
+        makeRawWork({ DOI: '10.1038/s41586-020-2649-2', title: ['Array programming with NumPy'] }),
+      );
+
+    const result = await runToolContract(getWorkTool, {
+      doi: `https://doi.org/${stripped}.`,
+    });
+    expect(result.isError).toBeFalsy();
+    expect(mockGetWork).toHaveBeenCalledTimes(2);
+    expect(mockGetWork.mock.calls[0]?.[0]).toBe(`${stripped}.`);
+    expect(mockGetWork.mock.calls[1]?.[0]).toBe(stripped);
+    expect(mockLookup).not.toHaveBeenCalled();
+
+    const expectedNotice = `No Crossref record was found for ${stripped}.; retried without trailing punctuation as ${stripped}.`;
+    expect(result.structuredContent).toMatchObject({
+      doi: '10.1038/s41586-020-2649-2',
+      notice: expectedNotice,
+    });
+    expect(result.content.map(blockText).join('\n')).toContain(expectedNotice);
+  });
+
+  it('strips unbalanced trailing delimiter runs like ). while keeping internal balanced parens', async () => {
+    const stripped = '10.1016/S0140-6736(20)31180-6';
+    mockGetWork
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(makeRawWork({ DOI: stripped.toLowerCase() }));
+
+    const result = await runToolContract(getWorkTool, { doi: `${stripped}).` });
+    expect(result.isError).toBeFalsy();
+    expect(mockGetWork).toHaveBeenCalledTimes(2);
+    expect(mockGetWork.mock.calls[1]?.[0]).toBe(stripped);
+    expect((result.structuredContent as { notice?: string }).notice).toBe(
+      `No Crossref record was found for ${stripped}).; retried without trailing punctuation as ${stripped}.`,
+    );
+  });
+
+  it('returns on first attempt with no retry or notice when a DOI ending in . or balanced ) is registered', async () => {
+    const balanced = '10.1000/foo(bar)';
+    mockGetWork.mockResolvedValueOnce(makeRawWork({ DOI: balanced }));
+    const res1 = await runToolContract(getWorkTool, { doi: balanced });
+    expect(mockGetWork).toHaveBeenCalledTimes(1);
+    expect(res1.structuredContent).not.toHaveProperty('notice');
+
+    mockGetWork.mockReset();
+    mockGetWork.mockResolvedValueOnce(null);
+    const res2 = await runToolContract(getWorkTool, { doi: balanced });
+    expect(res2.isError).toBe(true);
+    expect(mockGetWork).toHaveBeenCalledTimes(1);
+    expect(mockLookup).toHaveBeenCalledWith(balanced, expect.anything());
+  });
+
+  it('skips both retry and stripped doiRA lookup when stripping leaves an empty suffix (10.1038/.)', async () => {
+    mockGetWork.mockResolvedValue(null);
+    mockLookup.mockResolvedValue({ kind: 'unregistered' });
+
+    const result = await runToolContract(getWorkTool, { doi: '10.1038/.' });
+
+    expect(result.isError).toBe(true);
+    expect(mockGetWork).toHaveBeenCalledTimes(1);
+    expect(mockGetWork).toHaveBeenCalledWith('10.1038/.', expect.anything());
+    expect(mockLookup).toHaveBeenCalledTimes(1);
+    expect(mockLookup).toHaveBeenCalledWith('10.1038/.', expect.anything());
+    expect(result.structuredContent).toMatchObject({
+      error: { data: { reason: 'doi_not_found', doi: '10.1038/.' } },
+    });
+  });
+
+  it('never retries on non-404 service errors', async () => {
+    mockGetWork.mockRejectedValueOnce(new Error('upstream 503'));
+
+    const result = await runToolContract(getWorkTool, { doi: '10.1038/s41586-020-2649-2.' });
+
+    expect(result.isError).toBe(true);
+    expect(mockGetWork).toHaveBeenCalledTimes(1);
+    expect(mockLookup).not.toHaveBeenCalled();
+  });
+
+  it('on double miss, queries getDoiRegistration with the stripped DOI and names it when registered with DataCite', async () => {
+    const raw = '10.5281/zenodo.3242074.';
+    const stripped = '10.5281/zenodo.3242074';
+    mockGetWork.mockResolvedValue(null);
+    mockLookup.mockResolvedValue({
+      kind: 'registered',
+      agency: 'DataCite',
+      citation: { title: 'Simple requirements.txt based example for repo2docker' },
+    });
+
+    const result = await runToolContract(getWorkTool, { doi: raw });
+
+    expect(result.isError).toBe(true);
+    expect(mockGetWork).toHaveBeenCalledTimes(2);
+    expect(mockLookup).toHaveBeenCalledWith(stripped, expect.anything());
+    const { error } = result.structuredContent as {
+      error: { message: string; data: Record<string, unknown> };
+    };
+    expect(error.data).toMatchObject({
+      reason: 'doi_not_found',
+      doi: raw,
+      registrationAgency: 'DataCite',
+      citation: { title: 'Simple requirements.txt based example for repo2docker' },
+    });
+    expect(error.message).toBe(
+      `No Crossref record for DOI: ${raw} — ${stripped} is registered with DataCite, not Crossref. DataCite's citation: title "Simple requirements.txt based example for repo2docker".`,
+    );
+    expect(result.content.map(blockText).join('\n')).toContain(error.message);
+  });
+
+  it('passes post-strip resolvedDoi into #123 preprint lookup', async () => {
+    const rawDoi = '10.1590/scielopreprints.4151';
+    const callerDoi = '10.1590/SciELOPreprints.4151';
+    mockGetWork.mockResolvedValueOnce(null).mockResolvedValueOnce(
+      makeRawWork({
+        DOI: rawDoi,
+        type: 'posted-content',
+        subtype: 'preprint',
+        'container-title': undefined,
+      }),
+    );
+    mockPublishedVersions.mockResolvedValue({
+      kind: 'found',
+      total: 1,
+      works: [{ DOI: '10.46471/gigabyte.62', type: 'journal-article', title: ['Published'] }],
+    });
+
+    const result = await runToolContract(getWorkTool, { doi: `${callerDoi}.` });
+
+    expect(result.isError).toBeFalsy();
+    expect(mockPublishedVersions).toHaveBeenCalledWith([rawDoi, callerDoi], expect.anything());
+    expect((result.structuredContent as { notice?: string }).notice).toBe(
+      `No Crossref record was found for ${callerDoi}.; retried without trailing punctuation as ${callerDoi}.`,
+    );
+  });
+});
+
+describe('getWorkTool DOI aliases (#128)', () => {
+  it('relays aliases as deposited (preserving duplicates and SICI angle brackets raw) right after DOI', async () => {
+    const aliases = [
+      '10.1016/j.rpd.2017.11.006',
+      '10.1016/j.rpd.2017.11.006',
+      '10.1892/0891-6640(2000)014<0418:eibraf>2.3.co;2',
+    ];
+    mockGetWork.mockResolvedValue(makeRawWork({ DOI: '10.3102/01623737004002141', aliases }));
+
+    const result = await runToolContract(getWorkTool, { doi: '10.3102/01623737004002141' });
+
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).toMatchObject({
+      doi: '10.3102/01623737004002141',
+      aliases,
+    });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+    const lines = result.content.map(blockText).join('\n').split('\n');
+    const doiIdx = lines.findIndex((line) => line.startsWith('**DOI:** '));
+    expect(doiIdx).toBeGreaterThan(-1);
+    expect(lines[doiIdx + 1]).toBe(`**Aliases:** ${aliases.join(', ')}`);
+  });
+
+  it('omits aliases when absent or empty', async () => {
+    for (const aliases of [undefined, []]) {
+      mockGetWork.mockResolvedValueOnce(makeRawWork({ aliases }));
+      const result = await runToolContract(getWorkTool, { doi: '10.1038/nature12373' });
+      expect(result.structuredContent).not.toHaveProperty('aliases');
+      expect(result.content.map(blockText).join('\n')).not.toContain('**Aliases:**');
+    }
+  });
+
+  it('emits an alias notice when resolvedDoi differs case-insensitively from raw.DOI', async () => {
+    mockGetWork.mockResolvedValue(
+      makeRawWork({ DOI: '10.3102/01623737004002141', aliases: ['10.2307/1164009'] }),
+    );
+
+    const result = await runToolContract(getWorkTool, {
+      doi: 'https://doi.org/10.2307/1164009',
+    });
+
+    const expected =
+      "Crossref has aliased 10.2307/1164009 to 10.3102/01623737004002141; this is that DOI's record.";
+    expect(result.structuredContent).toMatchObject({
+      doi: '10.3102/01623737004002141',
+      aliases: ['10.2307/1164009'],
+      notice: expected,
+    });
+    expect(result.content.map(blockText).join('\n')).toContain(expected);
+  });
+
+  it('emits no alias notice for case-only differences', async () => {
+    mockGetWork.mockResolvedValue(makeRawWork({ DOI: '10.1038/nature12373' }));
+
+    const result = await runToolContract(getWorkTool, { doi: '10.1038/NATURE12373' });
+
+    expect(result.structuredContent).not.toHaveProperty('notice');
+  });
+
+  it('composes retry and alias notices in order for a dotted alias (10.2307/1164009.)', async () => {
+    mockGetWork
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(
+        makeRawWork({ DOI: '10.3102/01623737004002141', aliases: ['10.2307/1164009'] }),
+      );
+
+    const result = await runToolContract(getWorkTool, { doi: '10.2307/1164009.' });
+
+    const expected =
+      "No Crossref record was found for 10.2307/1164009.; retried without trailing punctuation as 10.2307/1164009. Crossref has aliased 10.2307/1164009 to 10.3102/01623737004002141; this is that DOI's record.";
+    expect(result.structuredContent).toMatchObject({
+      doi: '10.3102/01623737004002141',
+      aliases: ['10.2307/1164009'],
+      notice: expected,
+    });
+    expect(result.content.map(blockText).join('\n')).toContain(expected);
   });
 });

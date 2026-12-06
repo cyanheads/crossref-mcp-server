@@ -1,9 +1,11 @@
 /**
- * @fileoverview Page-size inputs above their per-call cap are clamped, not rejected. Every capped
- * page already carries a continuation, so an oversized value has one reading: the largest page
- * allowed. The schema keeps a much higher hard ceiling against absurd input, and each handler
- * clamps once, at its head, so every guard, request, slice, and continuation below it reads the
- * value the page is actually built from.
+ * @fileoverview Page-size inputs above their per-call cap are clamped by default, not rejected.
+ * Every capped page already carries a continuation, so an oversized value has one reading: the
+ * largest page allowed. Under `CROSSREF_CLAMP_LIMITS=true` (default) no `.max()` is attached to
+ * the six page-size schemas, and each handler clamps once at its head — logging the clamp and
+ * incrementing a bounded OTel counter — so every guard, request, slice, and continuation below it
+ * reads the value the page is actually built from. Setting `CROSSREF_CLAMP_LIMITS=false` restores
+ * schema-level `.max()` rejection at each input's cap.
  *
  * Each input has its own cap: Crossref's page maximum (1000 rows, or the whole deposited list),
  * lowered only where the heaviest page measured at that size runs past about a megabyte on one
@@ -12,18 +14,20 @@
  * one or the other; `structuredContent` is the heavier on every page measured. crossref_search_works
  * `rows` has three tiers, keyed on the names `fields` selects: the lowest cap when it selects
  * `funder`, `license`, or `link`, whatever else it selects; otherwise a cap when it selects
- * `abstract` or `author` (or is omitted, which selects both and none of the first three); and no
- * cap otherwise, since every other selection's heaviest 1000-row page stays under a megabyte. The
- * other lists — funders, a journal title query (whose 1000 journals with their coverage measure
- * ~1.05 MB of `structuredContent`), and a funder's or a journal's works — are bounded by
- * `ROWS_CEILING` alone.
+ * `abstract` or `author` (or is omitted, which selects both and none of the first three); and
+ * `ROWS_CEILING` otherwise, since every other selection's heaviest 1000-row page stays under a
+ * megabyte. The other lists — funders, a journal title query (whose 1000 journals with their
+ * coverage measure ~1.05 MB of `structuredContent`), and a funder's or a journal's works — are
+ * capped at `ROWS_CEILING`.
  * @module mcp-server/tools/page-size
  */
 
-/** Schema ceiling on `rows` — Crossref's own `rows` maximum. */
+import { z } from '@cyanheads/mcp-ts-core';
+import { parseEnvConfig } from '@cyanheads/mcp-ts-core/config';
+import { ATTR_MCP_TOOL_NAME, createCounter } from '@cyanheads/mcp-ts-core/utils';
+
+/** Crossref's own `rows` maximum and the per-call cap on light search lists. */
 export const ROWS_CEILING = 1000;
-/** Schema ceiling on the entry-list page sizes. */
-export const ENTRY_LIMIT_CEILING = 100_000;
 
 /**
  * Cap on crossref_search_works `rows` when `fields` selects `abstract` or `author` and none of
@@ -50,6 +54,60 @@ export const GET_WORK_LIMIT_CAP = 10_000;
  * the longest list sampled, 25,814, runs to 5.9 MB whole.
  */
 export const GET_REFERENCES_LIMIT_CAP = 4000;
+
+/** Closed union of tool names that invoke `clampPageSize` — bounds OTel metric cardinality. */
+export type ClampToolName =
+  | 'crossref_search_works'
+  | 'crossref_search_journals'
+  | 'crossref_search_funders'
+  | 'crossref_get_work'
+  | 'crossref_get_references';
+
+/** Closed union of page-size parameter names — bounds OTel metric cardinality. */
+export type ClampParamName = 'rows' | 'authorLimit' | 'limit';
+
+/** Minimal logger surface used to record each page-size clamp. */
+export interface ClampLogger {
+  info(message: string, data?: Record<string, unknown>): void;
+}
+
+const ClampLimitsSchema = z.object({
+  clampLimits: z.stringbool().default(true),
+});
+
+/**
+ * Module-scope OTel counter for clamped page-size inputs. Binds lazily on `.add()` to the current
+ * global `MeterProvider` and records only bounded author-defined attributes (`mcp.tool.name`, `param`).
+ */
+const pageSizeClampedCounter = createCounter(
+  'crossref.page_size.clamped',
+  'Number of oversized page-size inputs clamped to their per-call cap',
+  '{clamps}',
+);
+
+/**
+ * Reads `CROSSREF_CLAMP_LIMITS` safely at module load via `parseEnvConfig` (loading `.env` under
+ * Node and normalizing blank/`${…}` placeholders). Invalid values return `true` here so module
+ * import never exits on a raw stack trace — `getServerConfig()` in `setup()` validates the full
+ * schema and prints the startup `ConfigurationError` banner naming `CROSSREF_CLAMP_LIMITS`.
+ */
+export function isClampLimitsEnabled(): boolean {
+  try {
+    return parseEnvConfig(ClampLimitsSchema, { clampLimits: 'CROSSREF_CLAMP_LIMITS' }).clampLimits;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * Builds the integer schema for a page-size input. Under the default clamping posture no `.max()`
+ * is attached so oversized values reach the handler and clamp with a notice; when
+ * `CROSSREF_CLAMP_LIMITS=false`, `.max(cap)` restores schema-level rejection at `cap`.
+ */
+export function pageSizeSchema(min: number, cap: number, fallback: number) {
+  const base = z.number().int().min(min);
+  return (isClampLimitsEnabled() ? base : base.max(cap)).default(fallback);
+}
 
 /** A page-size input after the per-call cap is applied. */
 export interface ClampedPageSize {
@@ -82,9 +140,24 @@ export function fitWindow(
   return { rows, cut: `${over} would pass the ${limit}, so ${rows} was applied` };
 }
 
-/** Clamp `requested` to `cap`, naming the input in the disclosure when the cap applies. */
-export function clampPageSize(name: string, requested: number, cap: number): ClampedPageSize {
+/**
+ * Clamp `requested` to `cap`. When clamping occurs, returns the disclosure notice, logs one
+ * structured `info` record via `context.log`, and increments the bounded OTel counter.
+ */
+export function clampPageSize(
+  name: ClampParamName,
+  requested: number,
+  cap: number,
+  context: { tool: ClampToolName; log: ClampLogger },
+): ClampedPageSize {
   if (requested <= cap) return { value: requested };
+  context.log.info('Clamped page-size input to per-call cap', {
+    tool: context.tool,
+    param: name,
+    requested,
+    applied: cap,
+  });
+  pageSizeClampedCounter.add(1, { [ATTR_MCP_TOOL_NAME]: context.tool, param: name });
   return {
     value: cap,
     notice: `${name} ${requested} is above the per-call cap of ${cap}, so ${cap} was applied.`,

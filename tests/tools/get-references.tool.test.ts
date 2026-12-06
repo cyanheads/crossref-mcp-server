@@ -1229,4 +1229,136 @@ describe('getReferencesTool page-size clamp', () => {
     expect(result.structuredContent).not.toHaveProperty('nextOffset');
     expect((result.structuredContent as { notice?: string }).notice).toBeUndefined();
   });
+
+  it('clamps limit above 100000 to 4000 with notice and log', async () => {
+    mockGetWork.mockResolvedValue({ DOI: '10.1038/nature12373', reference: refs(10) });
+
+    const result = await runToolContract(getReferencesTool, {
+      doi: '10.1038/nature12373',
+      limit: 200_000,
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect((result.structuredContent as { references: unknown[] }).references).toHaveLength(10);
+    expect((result.structuredContent as { notice?: string }).notice).toBe(
+      'limit 200000 is above the per-call cap of 4000, so 4000 was applied.',
+    );
+  });
+});
+
+describe('getReferencesTool trailing punctuation retry and DOI aliases (#127, #128)', () => {
+  const refs = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({ key: `r${i}`, unstructured: `Ref ${i}.` }));
+
+  it('retries a 404 without trailing punctuation and emits a notice on a complete page', async () => {
+    const stripped = '10.1038/S41586-020-2649-2';
+    mockGetWork
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ DOI: '10.1038/s41586-020-2649-2', reference: refs(2) });
+
+    const result = await runToolContract(getReferencesTool, {
+      doi: `https://doi.org/${stripped}.`,
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(mockGetWork).toHaveBeenCalledTimes(2);
+    expect(mockGetWork.mock.calls[1]?.[0]).toBe(stripped);
+    const expected = `No Crossref record was found for ${stripped}.; retried without trailing punctuation as ${stripped}.`;
+    expect(result.structuredContent).toMatchObject({
+      doi: '10.1038/s41586-020-2649-2',
+      referenceCount: 2,
+      notice: expected,
+    });
+    expect(result.content.map(blockText).join('\n')).toContain(expected);
+  });
+
+  it('skips retry and stripped doiRA lookup when stripping leaves an empty suffix (10.1038/.)', async () => {
+    mockGetWork.mockResolvedValue(null);
+    mockLookup.mockResolvedValue({ kind: 'unregistered' });
+
+    const result = await runToolContract(getReferencesTool, { doi: '10.1038/.' });
+
+    expect(result.isError).toBe(true);
+    expect(mockGetWork).toHaveBeenCalledTimes(1);
+    expect(mockLookup).toHaveBeenCalledWith('10.1038/.', expect.anything());
+  });
+
+  it('on double miss for DataCite DOI with trailing dot, queries stripped DOI and names it', async () => {
+    const raw = '10.5281/zenodo.3242074.';
+    const stripped = '10.5281/zenodo.3242074';
+    mockGetWork.mockResolvedValue(null);
+    mockLookup.mockResolvedValue({
+      kind: 'registered',
+      agency: 'DataCite',
+      citation: { title: 'Zenodo record' },
+    });
+
+    const result = await runToolContract(getReferencesTool, { doi: raw });
+
+    expect(result.isError).toBe(true);
+    expect(mockLookup).toHaveBeenCalledWith(stripped, expect.anything());
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        message: `No Crossref record for DOI: ${raw} — ${stripped} is registered with DataCite, not Crossref. DataCite's citation: title "Zenodo record".`,
+        data: { reason: 'doi_not_found', doi: raw, registrationAgency: 'DataCite' },
+      },
+    });
+  });
+
+  it('composes retry, alias, clamp, and branch notices across all four return branches', async () => {
+    const retryPart =
+      'No Crossref record was found for 10.2307/1164009.; retried without trailing punctuation as 10.2307/1164009.';
+    const aliasPart =
+      "Crossref has aliased 10.2307/1164009 to 10.3102/01623737004002141; this is that DOI's record.";
+    const clampPart = 'limit 4001 is above the per-call cap of 4000, so 4000 was applied.';
+
+    // 1. Empty reference list
+    mockGetWork
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ DOI: '10.3102/01623737004002141', reference: [] });
+    const empty = await runToolContract(getReferencesTool, {
+      doi: '10.2307/1164009.',
+      limit: 4001,
+    });
+    expect((empty.structuredContent as { notice?: string }).notice).toBe(
+      `${retryPart} ${aliasPart} ${clampPart} No reference list indexed for this work. Coverage varies by publisher and era; pre-2000 works and non-participating publishers often have no indexed references. Try OpenAlex for alternative reference data.`,
+    );
+
+    // 2. Offset past the end
+    mockGetWork
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ DOI: '10.3102/01623737004002141', reference: refs(5) });
+    const past = await runToolContract(getReferencesTool, {
+      doi: '10.2307/1164009.',
+      offset: 20,
+      limit: 4001,
+    });
+    expect((past.structuredContent as { notice?: string }).notice).toBe(
+      `${retryPart} ${aliasPart} ${clampPart} Offset 20 is past the end of this reference list (5 references). Request an offset below 5.`,
+    );
+
+    // 3. Truncated page
+    mockGetWork
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ DOI: '10.3102/01623737004002141', reference: refs(4005) });
+    const paged = await runToolContract(getReferencesTool, {
+      doi: '10.2307/1164009.',
+      limit: 4001,
+    });
+    expect((paged.structuredContent as { notice?: string }).notice).toBe(
+      `${retryPart} ${aliasPart} ${clampPart} Showing references 1–4000 of 4005. Call again with offset=4000 for the next page.`,
+    );
+
+    // 4. Full page (no clamp, no truncation — alias alone)
+    mockGetWork.mockResolvedValueOnce({ DOI: '10.3102/01623737004002141', reference: refs(3) });
+    const full = await runToolContract(getReferencesTool, { doi: '10.2307/1164009' });
+    expect((full.structuredContent as { notice?: string }).notice).toBe(aliasPart);
+    expect(full.content.map(blockText).join('\n')).toContain(aliasPart);
+  });
+
+  it('emits no alias notice on case-only difference', async () => {
+    mockGetWork.mockResolvedValueOnce({ DOI: '10.1038/nature12373', reference: refs(2) });
+    const result = await runToolContract(getReferencesTool, { doi: '10.1038/NATURE12373' });
+    expect(result.structuredContent).not.toHaveProperty('notice');
+  });
 });

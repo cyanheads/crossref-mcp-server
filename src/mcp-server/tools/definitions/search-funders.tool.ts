@@ -20,7 +20,14 @@ import { isBlank, nonBlank } from '@/mcp-server/tools/blank-input.js';
 import { cursorNotice } from '@/mcp-server/tools/cursor-notice.js';
 import { GRANT_TITLE_NOTICE, hasUntitledGrant } from '@/mcp-server/tools/grant-rows.js';
 import { mdText, mdTextInHeading } from '@/mcp-server/tools/markdown-text.js';
-import { fitWindow, ROWS_CEILING } from '@/mcp-server/tools/page-size.js';
+import {
+  type ClampedPageSize,
+  clampPageSize,
+  fitWindow,
+  isClampLimitsEnabled,
+  pageSizeSchema,
+  ROWS_CEILING,
+} from '@/mcp-server/tools/page-size.js';
 import {
   type FundersSearchOptions,
   getCrossrefService,
@@ -179,15 +186,11 @@ export const searchFundersTool = tool('crossref_search_funders', {
       .describe(
         'When true, also return a page of works funded by the matched funder. Requires an unambiguous funder — pass funder_doi when a name query matches more than one.',
       ),
-    rows: z
-      .number()
-      .int()
-      .min(1)
-      .max(ROWS_CEILING)
-      .default(10)
-      .describe(
-        `Maximum funders to return for name queries, or works when include_works is true (1–${ROWS_CEILING}, default 10).`,
-      ),
+    rows: pageSizeSchema(1, ROWS_CEILING, 10).describe(
+      isClampLimitsEnabled()
+        ? `Maximum funders to return for name queries, or works when include_works is true (1–${ROWS_CEILING} per call, default 10; a larger value returns ${ROWS_CEILING} and says so in notice); a funder_doi lookup without include_works returns its one funder and ignores rows.`
+        : `Maximum funders to return for name queries, or works when include_works is true (1–${ROWS_CEILING}, default 10).`,
+    ),
     offset: z
       .number()
       .int()
@@ -253,7 +256,9 @@ export const searchFundersTool = tool('crossref_search_funders', {
       .string()
       .optional()
       .describe(
-        'Guidance on a page that needs a caveat: a query nothing matched, an offset or works_offset past the end of a list that did match, a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), a returned funder that the Funder Registry has deprecated in favor of another entry, a funded-works row of type grant, which carries no title (naming crossref_get_work as the call that returns it), or a query or funder_doi supplied blank with nothing else to search by, so the page lists every funder unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.',
+        isClampLimitsEnabled()
+          ? `Guidance on a page that needs a caveat: a query nothing matched, an offset or works_offset past the end of a list that did match, a rows value above the ${ROWS_CEILING} per-call cap (naming the rows requested and applied), a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), a returned funder that the Funder Registry has deprecated in favor of another entry, a funded-works row of type grant, which carries no title (naming crossref_get_work as the call that returns it), or a query or funder_doi supplied blank with nothing else to search by, so the page lists every funder unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.`
+          : 'Guidance on a page that needs a caveat: a query nothing matched, an offset or works_offset past the end of a list that did match, a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), a returned funder that the Funder Registry has deprecated in favor of another entry, a funded-works row of type grant, which carries no title (naming crossref_get_work as the call that returns it), or a query or funder_doi supplied blank with nothing else to search by, so the page lists every funder unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.',
       ),
   },
 
@@ -271,12 +276,12 @@ export const searchFundersTool = tool('crossref_search_funders', {
       funderDoi === undefined &&
       (isBlank(input.query) || isBlank(input.funder_doi));
     /**
-     * No per-call cap: the schema maximum is Crossref's own page maximum, and a page that size
-     * stays small enough to need no lower one. Both ceilings are on offset + rows, so an offset
-     * below one still reaches the records up to it with a smaller page — the one reading such a
-     * request has, applied rather than refused. Only an offset at or past a ceiling, where no row
-     * fits, is refused. `rows` is shared by the two lists, but each fits its own window, so a cut
-     * on one never shortens the other. A funder_doi lookup resolves one record and sends no offset.
+     * Both ceilings are on offset + rows, so an offset below one still reaches the records up to
+     * it with a smaller page — the one reading such a request has, applied rather than refused.
+     * Only an offset at or past a ceiling, where no row fits, is refused. Guards run before
+     * clamping so refused requests record no clamp. `rows` is shared by the two lists, capped at
+     * `ROWS_CEILING` when either list reads it, and ignored on a single-record `funder_doi` lookup
+     * without `include_works`.
      */
     if (!funderDoi && input.offset >= NAME_SEARCH_OFFSET_CAP) {
       throw ctx.fail(
@@ -285,17 +290,6 @@ export const searchFundersTool = tool('crossref_search_funders', {
         { offset: input.offset, cap: NAME_SEARCH_OFFSET_CAP },
       );
     }
-    const rowsClamp = { value: input.rows };
-    const listWindow = funderDoi
-      ? { rows: input.rows }
-      : fitWindow(
-          'offset',
-          input.offset,
-          NAME_SEARCH_OFFSET_CAP,
-          `${NAME_SEARCH_OFFSET_CAP} ceiling Crossref puts on offset + rows on funder name search`,
-          input.rows,
-          rowsClamp,
-        );
     /**
      * A blank string is not a cursor. Form-based clients send `""` for an optional field the
      * user never filled in, and taking that as a cursor picks the cursor path with nothing to
@@ -320,7 +314,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
       );
     }
     // Unconditional: the guard above leaves works_offset at 0 whenever a cursor is present, and
-    // a page at 0 fits the window for every rows the schema admits.
+    // a page at 0 fits the window for every rows after the cap is applied.
     if (input.include_works && input.works_offset >= WORKS_OFFSET_CAP) {
       throw ctx.fail(
         'works_offset_too_large',
@@ -328,6 +322,23 @@ export const searchFundersTool = tool('crossref_search_funders', {
         { worksOffset: input.works_offset, cap: WORKS_OFFSET_CAP },
       );
     }
+    const usesRows = !funderDoi || input.include_works;
+    const rowsClamp: ClampedPageSize = usesRows
+      ? clampPageSize('rows', input.rows, ROWS_CEILING, {
+          tool: 'crossref_search_funders',
+          log: ctx.log,
+        })
+      : { value: input.rows };
+    const listWindow = funderDoi
+      ? { rows: rowsClamp.value }
+      : fitWindow(
+          'offset',
+          input.offset,
+          NAME_SEARCH_OFFSET_CAP,
+          `${NAME_SEARCH_OFFSET_CAP} ceiling Crossref puts on offset + rows on funder name search`,
+          input.rows,
+          rowsClamp,
+        );
     // Without include_works, works_offset is never sent and has no window.
     const worksWindow = input.include_works
       ? fitWindow(
@@ -338,7 +349,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
           input.rows,
           rowsClamp,
         )
-      : { rows: input.rows };
+      : { rows: rowsClamp.value };
 
     ctx.log.info('Searching funders', { query, funderDoi, offset: input.offset });
     const svc = getCrossrefService();
@@ -421,8 +432,10 @@ export const searchFundersTool = tool('crossref_search_funders', {
      * so a page that reaches it says so — in the cut sentence when the window cut this page,
      * otherwise on its own.
      */
+    let clampDisclosed = false;
     const listRoute = `Narrow the query to bring the rest into reach.`;
     if (listWindow.cut) {
+      if (rowsClamp.notice) clampDisclosed = true;
       notices.push(
         listContinuation.kind === 'ceiling'
           ? `${listWindow.cut} — the last funder page reachable by offset, and ${fundersTotal} funders matched. ${listRoute}`
@@ -436,6 +449,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
 
     if (!input.include_works || funders.length === 0) {
       ctx.enrich(listEnrichment);
+      if (rowsClamp.notice && !clampDisclosed) notices.push(rowsClamp.notice);
       // An empty page has two causes a caller reading only content[] cannot otherwise tell
       // apart: nothing matched, or the offset ran off the end of a list that did match.
       if (funders.length === 0) {
@@ -478,6 +492,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
     const funderId = firstFunder?.id ?? funderDoi;
     if (!funderId) {
       ctx.enrich(listEnrichment);
+      if (rowsClamp.notice && !clampDisclosed) notices.push(rowsClamp.notice);
       flushNotices();
       return { funders };
     }
@@ -507,6 +522,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
     if (worksCursor !== undefined) {
       const restart = cursorNotice(worksCursor);
       if (restart) notices.push(restart);
+      if (rowsClamp.notice && !clampDisclosed) notices.push(rowsClamp.notice);
       // A cursor walk has no offset ceiling and no offset position, so neither
       // nextWorksOffset nor the ceiling notice applies. Any token an empty page carries is
       // withheld — Crossref's last partial page still carries one, and a token has come back
@@ -533,11 +549,14 @@ export const searchFundersTool = tool('crossref_search_funders', {
       });
       const worksRoute = `Re-run with works_cursor="*" and chain nextWorksCursor to read the whole list; the walk restarts at the most recently registered work and runs by registration date, not publication date.`;
       if (worksWindow.cut) {
+        if (rowsClamp.notice) clampDisclosed = true;
         notices.push(
           worksContinuation.kind === 'ceiling'
             ? `${worksWindow.cut} — the last works page reachable by works_offset, and ${worksResult.totalResults} works exist. ${worksRoute}`
             : `${worksWindow.cut}.`,
         );
+      } else if (rowsClamp.notice && !clampDisclosed) {
+        notices.push(rowsClamp.notice);
       }
       const overshoot = worksOffsetOvershoot(
         input.works_offset,

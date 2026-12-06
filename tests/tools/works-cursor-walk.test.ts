@@ -141,18 +141,14 @@ describe('advisory cursor restart notices', () => {
       cursorKey: 'cursor',
     },
   ];
-  /**
-   * One over each tool's `rows` cap, where it has one. The funder and journal works lists take
-   * `rows` up to the schema maximum, so the most they accept composes the restart and empty-page
-   * notices alone, naming no clamp.
-   */
-  const ROWS: Record<string, { rows: number; cap?: number }> = {
+  /** One over each tool's default `rows` cap. */
+  const ROWS: Record<string, { rows: number; cap: number }> = {
     crossref_search_works: { rows: 501, cap: 500 },
-    crossref_search_journals: { rows: 1000 },
-    crossref_search_funders: { rows: 1000 },
+    crossref_search_journals: { rows: 1001, cap: 1000 },
+    crossref_search_funders: { rows: 1001, cap: 1000 },
   };
   it.each(targets)('composes clamp and empty-page notices on $name', async (target) => {
-    const { rows, cap } = ROWS[target.name] ?? { rows: 2 };
+    const { rows, cap } = ROWS[target.name] ?? { rows: 2, cap: 1000 };
     http.route({
       match: target.recordRoute,
       respond: () => Response.json({ message: target.record }),
@@ -172,13 +168,9 @@ describe('advisory cursor restart notices', () => {
     expect(result.structuredContent).not.toHaveProperty('nextCursor');
     const notice = (result.structuredContent as { notice: string }).notice;
     expect(notice).toContain('may have restarted');
-    if (cap !== undefined) {
-      expect(notice).toContain(
-        `rows ${rows} is above the per-call cap of ${cap}, so ${cap} was applied.`,
-      );
-    } else {
-      expect(notice).not.toContain('per-call cap');
-    }
+    expect(notice).toContain(
+      `rows ${rows} is above the per-call cap of ${cap}, so ${cap} was applied.`,
+    );
     expect(textOf(result)).toContain(notice);
     if (target.cursorKey === 'works_cursor') expect(notice).not.toContain('walk is complete');
   });

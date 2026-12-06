@@ -173,10 +173,13 @@ function isLookup(request: Request): boolean {
   );
 }
 
-/** The DOI a published-version lookup asks about. */
-function lookedUp(request: Request): string {
+/** The DOI spellings a published-version lookup asks about. */
+function lookedUp(request: Request): string[] {
   const filter = new URL(request.url).searchParams.get('filter') ?? '';
-  return filter.slice('relation.type:has-preprint,relation.object:'.length);
+  return filter
+    .split(',')
+    .filter((part) => part.startsWith('relation.object:'))
+    .map((part) => part.slice('relation.object:'.length));
 }
 
 /**
@@ -217,7 +220,7 @@ afterEach(() => {
 function serve(
   body: (doi: string) => { message: Message },
   lookup: (request: Request) => Response | Promise<Response> = (request) =>
-    Response.json(publishedVersionsOf(lookedUp(request))),
+    Response.json(publishedVersionsOf(lookedUp(request)[0] ?? '')),
 ): void {
   http.reset();
   http.route(
@@ -265,6 +268,8 @@ describe('crossref_get_work output that predates the citation and update fields'
     const out: Record<string, unknown> = {};
     for (const doi of CAPTURED) {
       const sc = structured(await getWork(doi));
+      const emptyPublishedVersions =
+        Array.isArray(sc.publishedVersions) && sc.publishedVersions.length === 0;
       for (const key of [
         ...CITATION_AND_LINK_KEYS,
         ...CONTAINER_AND_MEMBER_KEYS,
@@ -275,7 +280,9 @@ describe('crossref_get_work output that predates the citation and update fields'
       ])
         delete sc[key];
       if (captured(doi).message.author === undefined) delete sc.offset;
-      if (captured(doi).message['updated-by'] !== undefined) delete sc.notice;
+      if (captured(doi).message['updated-by'] !== undefined || emptyPublishedVersions) {
+        delete sc.notice;
+      }
       out[doi] = sc;
     }
     await expect(`${JSON.stringify(out, null, 2)}\n`).toMatchFileSnapshot(
@@ -375,7 +382,9 @@ describe('crossref_get_work citation fields', () => {
       const sc = structured(result);
 
       for (const key of CITATION_AND_LINK_KEYS) expect(sc, `${doi} ${key}`).not.toHaveProperty(key);
-      expect(sc).not.toHaveProperty('notice');
+      expect(sc.notice).toBe(
+        `No published version was found matching relation.object ${doi}; Crossref's relation.object filter matches case-sensitively, so a deposit spelling the preprint DOI in another letter case is not found.`,
+      );
       expect(textOf(result)).not.toMatch(
         /\*\*(Volume|Issue|Pages|Article number|ISBN|Editors|Updated by|Update notice for|Relations):\*\*/,
       );
@@ -1829,7 +1838,7 @@ describe('crossref_get_work published versions', () => {
       `/works/${encodeURIComponent(BIORXIV_2020)}`,
       '/works',
     ]);
-    expect(lookedUp(http.calls[1]?.request as Request)).toBe(BIORXIV_2020);
+    expect(lookedUp(http.calls[1]?.request as Request)).toEqual([BIORXIV_2020]);
   });
 
   it('returns each captured preprint its published versions, the one relations also names kept', async () => {
@@ -1853,9 +1862,72 @@ describe('crossref_get_work published versions', () => {
     expect(structured(await getWork(PREPRINTS[0])).relations).toEqual([
       { type: 'is-preprint-of', idType: 'doi', assertedBy: 'subject', ids: ['10.1364/OE.572415'] },
     ]);
-    expect(textOf(await getWork('10.2139/ssrn.4944457')).split('\n')).toContain(
-      '**Published versions:** none found — no Crossref record names this work in has-preprint',
+    const ssrn = await getWork('10.2139/ssrn.4944457');
+    const ssrnNotice =
+      "No published version was found matching relation.object 10.2139/ssrn.4944457; Crossref's relation.object filter matches case-sensitively, so a deposit spelling the preprint DOI in another letter case is not found.";
+    expect(textOf(ssrn).split('\n')).toContain('**Published versions:** none found');
+    expect(structured(ssrn).notice).toBe(ssrnNotice);
+    expect(renderedText(textOf(ssrn))).toContain(ssrnNotice);
+  });
+
+  it('ORs lowercased raw.DOI and mixed-case caller spelling through the real service (#123)', async () => {
+    const mixed = '10.1364/OpticaOpen.29459153.v1';
+    const lower = '10.1364/opticaopen.29459153.v1';
+    serve(captured, (request) => {
+      const spellings = lookedUp(request);
+      if (spellings.includes(mixed)) return Response.json(publishedVersionsOf(lower));
+      return Response.json(workList([]));
+    });
+
+    const result = await getWork(mixed);
+    const sc = structured(result);
+
+    expect(lookedUp(http.calls[1]?.request as Request)).toEqual([lower, mixed]);
+    expect(sc.publishedVersions).toEqual([
+      {
+        doi: '10.1364/oe.572415',
+        type: 'journal-article',
+        title:
+          'Optical frequency comb bandwidth enhancement of a monolithically integrated gain switched device',
+      },
+    ]);
+    expect(sc).not.toHaveProperty('notice');
+  });
+
+  it('retries trailing punctuation and composes alias notices through the real service (#127, #128)', async () => {
+    http.reset();
+    http.route(
+      {
+        match: /\/works\/10\.2307%2F1164009\.$/,
+        respond: () => new Response('Resource not found.', { status: 404 }),
+      },
+      {
+        match: /\/works\/10\.2307%2F1164009$/,
+        respond: () =>
+          Response.json({
+            status: 'ok',
+            'message-type': 'work',
+            message: {
+              ...captured('10.1038/s41586-020-2649-2').message,
+              DOI: '10.3102/01623737004002141',
+              aliases: ['10.2307/1164009'],
+              author: [{ given: 'A', family: 'B' }],
+            },
+          }),
+      },
     );
+
+    const result = await getWork('10.2307/1164009.');
+    const sc = structured(result);
+
+    expect(http.calls).toHaveLength(2);
+    expect(sc.doi).toBe('10.3102/01623737004002141');
+    expect(sc.aliases).toEqual(['10.2307/1164009']);
+    const expected =
+      "No Crossref record was found for 10.2307/1164009.; retried without trailing punctuation as 10.2307/1164009. Crossref has aliased 10.2307/1164009 to 10.3102/01623737004002141; this is that DOI's record.";
+    expect(sc.notice).toBe(expected);
+    expect(textOf(result)).toContain('**Aliases:** 10.2307/1164009');
+    expect(renderedText(textOf(result))).toContain(expected);
   });
 
   it('reads every other captured record, and posted content of another subtype, in one request', async () => {

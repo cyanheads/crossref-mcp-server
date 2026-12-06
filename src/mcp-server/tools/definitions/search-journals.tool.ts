@@ -22,7 +22,14 @@ import {
   coverageLines,
   normalizeCoverage,
 } from '@/mcp-server/tools/metadata-coverage.js';
-import { fitWindow, ROWS_CEILING } from '@/mcp-server/tools/page-size.js';
+import {
+  type ClampedPageSize,
+  clampPageSize,
+  fitWindow,
+  isClampLimitsEnabled,
+  pageSizeSchema,
+  ROWS_CEILING,
+} from '@/mcp-server/tools/page-size.js';
 import {
   getCrossrefService,
   type JournalsSearchOptions,
@@ -215,15 +222,11 @@ export const searchJournalsTool = tool('crossref_search_journals', {
       .describe(
         "When true, also return a page of the journal's most recent works — newest published first on an offset page, newest registered first on a works_cursor walk. Requires an unambiguous journal — pass issn when a title query matches more than one. A journal with no well-formed ISSN registered has no addressable works list; the works lookup is then skipped and the notice enrichment says so.",
       ),
-    rows: z
-      .number()
-      .int()
-      .min(1)
-      .max(ROWS_CEILING)
-      .default(10)
-      .describe(
-        `Maximum number of journals to return for a title query, or of works when include_works is true (1–${ROWS_CEILING}, default 10); an issn lookup returns its one journal. nextOffset and nextWorksOffset continue after the records returned.`,
-      ),
+    rows: pageSizeSchema(1, ROWS_CEILING, 10).describe(
+      isClampLimitsEnabled()
+        ? `Maximum number of journals to return for a title query, or of works when include_works is true (1–${ROWS_CEILING} per call, default 10; a larger value returns ${ROWS_CEILING} and says so in notice); an issn lookup without include_works returns its one journal and ignores rows. nextOffset and nextWorksOffset continue after the records returned.`
+        : `Maximum number of journals to return for a title query, or of works when include_works is true (1–${ROWS_CEILING}, default 10); an issn lookup returns its one journal. nextOffset and nextWorksOffset continue after the records returned.`,
+    ),
     offset: z
       .number()
       .int()
@@ -289,7 +292,9 @@ export const searchJournalsTool = tool('crossref_search_journals', {
       .string()
       .optional()
       .describe(
-        'Guidance on a page that needs a caveat: a query nothing matched, an offset or works_offset past the end of a list that did match, a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), an include_works request that was skipped because the matched journal has no well-formed registered ISSN to address its works list by, or a query or issn supplied blank with nothing else to search by, so the page lists every journal unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.',
+        isClampLimitsEnabled()
+          ? `Guidance on a page that needs a caveat: a query nothing matched, an offset or works_offset past the end of a list that did match, a rows value above the ${ROWS_CEILING} per-call cap (naming the rows requested and applied), a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), an include_works request that was skipped because the matched journal has no well-formed registered ISSN to address its works list by, or a query or issn supplied blank with nothing else to search by, so the page lists every journal unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.`
+          : 'Guidance on a page that needs a caveat: a query nothing matched, an offset or works_offset past the end of a list that did match, a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), an include_works request that was skipped because the matched journal has no well-formed registered ISSN to address its works list by, or a query or issn supplied blank with nothing else to search by, so the page lists every journal unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.',
       ),
   },
 
@@ -305,14 +310,12 @@ export const searchJournalsTool = tool('crossref_search_journals', {
     const onlyBlankTerms =
       query === undefined && issn === undefined && (isBlank(input.query) || isBlank(input.issn));
     /**
-     * No per-call cap: the schema maximum is Crossref's own page maximum, and even the heavier
-     * list at that size — journals, whose rows carry coverage — stays near a megabyte on the
-     * heavier surface, `structuredContent`, so it is bounded the way crossref_search_funders is.
      * Both ceilings are on offset + rows, so an offset below one still reaches the records up to
      * it with a smaller page — the one reading such a request has, applied rather than refused.
-     * Only an offset at or past a ceiling, where no row fits, is refused. `rows` is shared by the
-     * two lists, but each fits its own window, so a cut on one never shortens the other. An issn
-     * lookup resolves one record and sends no offset.
+     * Only an offset at or past a ceiling, where no row fits, is refused. Guards run before
+     * clamping so refused requests record no clamp. `rows` is shared by the two lists, capped at
+     * `ROWS_CEILING` when either list reads it, and ignored on a single-record `issn` lookup
+     * without `include_works`.
      */
     if (!issn && input.offset >= NAME_SEARCH_OFFSET_CAP) {
       throw ctx.fail(
@@ -321,17 +324,6 @@ export const searchJournalsTool = tool('crossref_search_journals', {
         { offset: input.offset, cap: NAME_SEARCH_OFFSET_CAP },
       );
     }
-    const rowsClamp = { value: input.rows };
-    const listWindow = issn
-      ? { rows: input.rows }
-      : fitWindow(
-          'offset',
-          input.offset,
-          NAME_SEARCH_OFFSET_CAP,
-          `${NAME_SEARCH_OFFSET_CAP} ceiling Crossref puts on offset + rows on journal title search`,
-          input.rows,
-          rowsClamp,
-        );
     /**
      * A blank string is not a cursor. Form-based clients send `""` for an optional field the
      * user never filled in, and taking that as a cursor picks the cursor path with nothing to
@@ -356,7 +348,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
       );
     }
     // Unconditional: the guard above leaves works_offset at 0 whenever a cursor is present, and
-    // a page at 0 fits the window for every rows the schema admits.
+    // a page at 0 fits the window for every rows after the cap is applied.
     if (input.include_works && input.works_offset >= WORKS_OFFSET_CAP) {
       throw ctx.fail(
         'works_offset_too_large',
@@ -364,6 +356,23 @@ export const searchJournalsTool = tool('crossref_search_journals', {
         { worksOffset: input.works_offset, cap: WORKS_OFFSET_CAP },
       );
     }
+    const usesRows = !issn || input.include_works;
+    const rowsClamp: ClampedPageSize = usesRows
+      ? clampPageSize('rows', input.rows, ROWS_CEILING, {
+          tool: 'crossref_search_journals',
+          log: ctx.log,
+        })
+      : { value: input.rows };
+    const listWindow = issn
+      ? { rows: rowsClamp.value }
+      : fitWindow(
+          'offset',
+          input.offset,
+          NAME_SEARCH_OFFSET_CAP,
+          `${NAME_SEARCH_OFFSET_CAP} ceiling Crossref puts on offset + rows on journal title search`,
+          input.rows,
+          rowsClamp,
+        );
     // Without include_works, works_offset is never sent and has no window.
     const worksWindow = input.include_works
       ? fitWindow(
@@ -374,7 +383,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
           input.rows,
           rowsClamp,
         )
-      : { rows: input.rows };
+      : { rows: rowsClamp.value };
 
     ctx.log.info('Searching journals', { query, issn, offset: input.offset });
     const svc = getCrossrefService();
@@ -466,8 +475,10 @@ export const searchJournalsTool = tool('crossref_search_journals', {
      * so a page that reaches it says so — in the cut sentence when the window cut this page,
      * otherwise on its own.
      */
+    let clampDisclosed = false;
     const listRoute = `Narrow the query to bring the rest into reach.`;
     if (listWindow.cut) {
+      if (rowsClamp.notice) clampDisclosed = true;
       notices.push(
         listContinuation.kind === 'ceiling'
           ? `${listWindow.cut} — the last journal page reachable by offset, and ${journalsTotal} journals matched. ${listRoute}`
@@ -481,6 +492,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
 
     if (!input.include_works || journals.length === 0) {
       ctx.enrich(listEnrichment);
+      if (rowsClamp.notice && !clampDisclosed) notices.push(rowsClamp.notice);
       // An empty page has two causes a caller reading only content[] cannot otherwise tell
       // apart: nothing matched, or the offset ran off the end of a list that did match.
       if (journals.length === 0) {
@@ -533,6 +545,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
     const worksIssns = readableIssns(rawJournals[0]?.ISSN ?? []);
     if (worksIssns.length === 0) {
       ctx.enrich(listEnrichment);
+      if (rowsClamp.notice && !clampDisclosed) notices.push(rowsClamp.notice);
       // The works list is addressed by ISSN and nothing else, so a journal with none
       // registered has no works list to request. Saying so is what separates "the lookup
       // never ran" from "this journal has no works" — an omitted recentWorks reads as the
@@ -570,6 +583,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
     if (worksCursor !== undefined) {
       const restart = cursorNotice(worksCursor);
       if (restart) notices.push(restart);
+      if (rowsClamp.notice && !clampDisclosed) notices.push(rowsClamp.notice);
       // A cursor walk has no offset ceiling and no offset position, so neither
       // nextWorksOffset nor the ceiling notice applies. Any token an empty page carries is
       // withheld — Crossref's last partial page still carries one, and a token has come back
@@ -596,11 +610,14 @@ export const searchJournalsTool = tool('crossref_search_journals', {
       });
       const worksRoute = `Re-run with works_cursor="*" and chain nextWorksCursor to read the whole list; the walk restarts at the most recently registered work and runs by registration date, not publication date.`;
       if (worksWindow.cut) {
+        if (rowsClamp.notice) clampDisclosed = true;
         notices.push(
           worksContinuation.kind === 'ceiling'
             ? `${worksWindow.cut} — the last works page reachable by works_offset, and ${worksResult.totalResults} works exist. ${worksRoute}`
             : `${worksWindow.cut}.`,
         );
+      } else if (rowsClamp.notice && !clampDisclosed) {
+        notices.push(rowsClamp.notice);
       }
       const overshoot = worksOffsetOvershoot(
         input.works_offset,
