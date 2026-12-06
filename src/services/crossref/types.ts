@@ -243,6 +243,8 @@ export type CrossrefReview = {
 /** Raw upstream work shape from the Crossref REST API. All optional except DOI; type can be null. */
 export type RawCrossrefWork = {
   DOI: string;
+  /** Retired DOIs Crossref has aliased to this prime DOI. Deposited on prime records only. */
+  aliases?: string[];
   type: string | null;
   title?: string[];
   'short-title'?: string[];

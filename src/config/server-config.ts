@@ -1,6 +1,7 @@
 /**
  * @fileoverview Server-specific configuration for crossref-mcp-server.
- * Parses CROSSREF_MAILTO, CROSSREF_BASE_URL, and CROSSREF_TIMEOUT_MS from the environment.
+ * Parses CROSSREF_MAILTO, CROSSREF_BASE_URL, CROSSREF_TIMEOUT_MS, and CROSSREF_CLAMP_LIMITS
+ * from the environment.
  * @module config/server-config
  */
 
@@ -20,6 +21,12 @@ const ServerConfigSchema = z.object({
     .max(60_000)
     .default(10_000)
     .describe('Per-attempt timeout in milliseconds'),
+  clampLimits: z
+    .stringbool()
+    .default(true)
+    .describe(
+      'Clamp oversized page-size inputs (rows, authorLimit, limit) to their per-call caps with a notice instead of rejecting them at schema validation',
+    ),
 });
 
 export type ServerConfig = z.infer<typeof ServerConfigSchema>;
@@ -31,6 +38,7 @@ export function getServerConfig(): ServerConfig {
     mailto: 'CROSSREF_MAILTO',
     baseUrl: 'CROSSREF_BASE_URL',
     timeoutMs: 'CROSSREF_TIMEOUT_MS',
+    clampLimits: 'CROSSREF_CLAMP_LIMITS',
   });
   return _config;
 }

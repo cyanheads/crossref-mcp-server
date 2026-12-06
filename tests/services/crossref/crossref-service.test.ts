@@ -37,8 +37,11 @@ import {
   NAME_SEARCH_OFFSET_CAP,
   nextPageOffset,
   normalizeDoi,
+  resolveWorkWithPunctuationRetry,
+  stripTrailingDoiPunctuation,
   WORKS_OFFSET_CAP,
 } from '@/services/crossref/crossref-service.js';
+import { expectLinearScaling, nestTo, repeatWhole } from '../../helpers/scaling.js';
 
 /** Every route this service calls lives under the configured base URL. */
 const CROSSREF = /^https:\/\/api\.crossref\.test\//;
@@ -1651,6 +1654,31 @@ describe('CrossrefService.getPublishedVersions', () => {
     );
   });
 
+  it('ORs multiple distinct DOI spellings in one request and deduplicates exact repeats', async () => {
+    serve(makeListEnvelope([ARTICLE], 1));
+
+    await service.getPublishedVersions(
+      [
+        '10.1590/scielopreprints.4151',
+        '10.1590/SciELOPreprints.4151',
+        '10.1590/scielopreprints.4151',
+      ],
+      createMockContext(),
+    );
+
+    expect(http.calls).toHaveLength(1);
+    expect(requestedParams().get('filter')).toBe(
+      'relation.type:has-preprint,relation.object:10.1590/scielopreprints.4151,relation.object:10.1590/SciELOPreprints.4151',
+    );
+  });
+
+  it('throws when passed an empty spelling list', async () => {
+    await expect(service.getPublishedVersions([], createMockContext())).rejects.toThrow(
+      /at least one DOI spelling/,
+    );
+    expect(http.calls).toHaveLength(0);
+  });
+
   it('reads an empty list as an answer with no works, apart from a failure', async () => {
     serve(makeListEnvelope([], 0));
 
@@ -1814,6 +1842,7 @@ describe('CrossrefService.getPublishedVersions', () => {
           mailto: undefined,
           baseUrl: 'https://api.crossref.test',
           timeoutMs: 5000,
+          clampLimits: true,
         });
         service = new CrossrefService();
       }
@@ -1895,5 +1924,234 @@ describe('CrossrefService.getPublishedVersions', () => {
       service.getPublishedVersions(PREPRINT, createMockContext({ signal: controller.signal })),
     ).rejects.toMatchObject({ code: JsonRpcErrorCode.RequestCancelled });
     expect(warning).not.toHaveBeenCalled();
+  });
+});
+
+describe('stripTrailingDoiPunctuation', () => {
+  it.each([
+    ['period', '10.1038/S41586-020-2649-2.', '10.1038/S41586-020-2649-2'],
+    ['comma', '10.1038/nature12373,', '10.1038/nature12373'],
+    ['semicolon', '10.1038/nature12373;', '10.1038/nature12373'],
+    ['colon', '10.1038/nature12373:', '10.1038/nature12373'],
+    ['double quote', '10.1038/nature12373"', '10.1038/nature12373'],
+    ['single quote', "10.1038/nature12373'", '10.1038/nature12373'],
+    [
+      'unbalanced closing paren with internal balanced pair',
+      '10.1016/S0140-6736(20)31180-6)',
+      '10.1016/S0140-6736(20)31180-6',
+    ],
+    [
+      'mixed run ). with internal balanced pair',
+      '10.1016/S0140-6736(20)31180-6).',
+      '10.1016/S0140-6736(20)31180-6',
+    ],
+    ['extra closing paren after balanced trailing paren', '10.1000/foo(bar)).', '10.1000/foo(bar)'],
+    [
+      'extra closing bracket after balanced trailing bracket',
+      '10.1000/foo[bar]].',
+      '10.1000/foo[bar]',
+    ],
+    ['mixed unbalanced delimiters and quotes', '10.1000/foo)]."\'', '10.1000/foo'],
+    ['empty suffix leaves trailing slash', '10.1038/.', '10.1038/'],
+    ['empty suffix with mixed run', '10.1038/.)]', '10.1038/'],
+  ])('strips %s: %s → %s', (_label, input, expected) => {
+    expect(stripTrailingDoiPunctuation(input)).toBe(expected);
+  });
+
+  it.each([
+    ['clean DOI', '10.1038/nature12373'],
+    ['balanced trailing paren', '10.1000/foo(bar)'],
+    ['balanced trailing bracket', '10.1000/foo[bar]'],
+    ['nested balanced parens', '10.1000/a(b(c))'],
+    ['trailing slash alone', '10.1038/'],
+  ])('leaves %s unchanged: %s', (_label, input) => {
+    expect(stripTrailingDoiPunctuation(input)).toBe(input);
+  });
+
+  it.each<[string, (size: number) => string]>([
+    ['repeated trailing punctuation', (size) => `10.1000/a${repeatWhole('.,;:', size - 9)}`],
+    ['unmatched trailing closing parens', (size) => `10.1000/a${repeatWhole(')', size - 9)}`],
+    ['unmatched mixed delimiter runs', (size) => `10.1000/a${repeatWhole(').]', size - 9)}`],
+    [
+      'nested balanced parens with trailing period',
+      (size) => `${nestTo('(', '10.1000/a', ')', size - 1)}.`,
+    ],
+    [
+      'line breaks ahead of trailing delimiter run',
+      (size) => `10.1000/${repeatWhole('a\r\n', size - 12)}).`,
+    ],
+  ])(
+    'stays linear on %s',
+    (_label, make) => {
+      expectLinearScaling(make, stripTrailingDoiPunctuation);
+    },
+    0,
+  );
+});
+
+describe('resolveWorkWithPunctuationRetry', () => {
+  let service: CrossrefService;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    http.reset();
+    http.install();
+    service = new CrossrefService();
+  });
+
+  afterEach(() => {
+    http.restore();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('returns on first hit without retrying or querying doiRA', async () => {
+    serve(makeSingleEnvelope({ DOI: '10.1038/nature12373', type: 'journal-article' }));
+
+    const resolved = await resolveWorkWithPunctuationRetry(
+      service,
+      '10.1038/nature12373',
+      createMockContext(),
+    );
+
+    expect(resolved).toMatchObject({
+      found: true,
+      resolvedDoi: '10.1038/nature12373',
+      raw: { DOI: '10.1038/nature12373' },
+    });
+    expect(resolved.found && resolved.retriedFrom).toBeUndefined();
+    expect(http.calls).toHaveLength(1);
+  });
+
+  it('retries once on 404 without trailing punctuation and records retriedFrom', async () => {
+    http.route(
+      {
+        match: /\/works\/10\.1038%2FS41586-020-2649-2\.$/,
+        respond: () => new Response('Resource not found.', { status: 404 }),
+      },
+      {
+        match: /\/works\/10\.1038%2FS41586-020-2649-2$/,
+        respond: () =>
+          Response.json(
+            makeSingleEnvelope({ DOI: '10.1038/s41586-020-2649-2', type: 'journal-article' }),
+          ),
+      },
+    );
+
+    const resolved = await resolveWorkWithPunctuationRetry(
+      service,
+      '10.1038/S41586-020-2649-2.',
+      createMockContext(),
+    );
+
+    expect(resolved).toMatchObject({
+      found: true,
+      resolvedDoi: '10.1038/S41586-020-2649-2',
+      retriedFrom: '10.1038/S41586-020-2649-2.',
+      raw: { DOI: '10.1038/s41586-020-2649-2' },
+    });
+    expect(http.calls).toHaveLength(2);
+  });
+
+  it('skips retry and queries doiRA with original DOI when stripping empties the suffix (10.1038/.)', async () => {
+    http.route(
+      {
+        match: /^https:\/\/api\.crossref\.test\/works\//,
+        respond: () => new Response('Resource not found.', { status: 404 }),
+      },
+      {
+        match: /^https:\/\/doi\.org\/doiRA\//,
+        respond: () => Response.json([{ DOI: '10.1038/.', status: 'DOI does not exist' }]),
+      },
+    );
+
+    const resolved = await resolveWorkWithPunctuationRetry(
+      service,
+      '10.1038/.',
+      createMockContext(),
+    );
+
+    expect(resolved).toEqual({ found: false, lookup: { kind: 'unregistered' } });
+    expect(http.calls.map((c) => c.request.url)).toEqual([
+      'https://api.crossref.test/works/10.1038%2F.',
+      'https://doi.org/doiRA/10.1038%2F.',
+    ]);
+  });
+
+  it('on double miss, queries doiRA with the stripped DOI and returns lookupDoi', async () => {
+    http.route(
+      {
+        match: /^https:\/\/api\.crossref\.test\/works\//,
+        respond: () => new Response('Resource not found.', { status: 404 }),
+      },
+      {
+        match: /^https:\/\/doi\.org\/doiRA\/10\.5281%2Fzenodo\.3242074$/,
+        respond: () => Response.json([{ DOI: '10.5281/zenodo.3242074', RA: 'DataCite' }]),
+      },
+      {
+        match: /^https:\/\/doi\.org\/10\.5281%2Fzenodo\.3242074$/,
+        respond: () =>
+          new Response(JSON.stringify({ title: 'Zenodo work' }), {
+            status: 200,
+            headers: { 'content-type': 'application/vnd.citationstyles.csl+json' },
+          }),
+      },
+    );
+
+    const resolved = await resolveWorkWithPunctuationRetry(
+      service,
+      '10.5281/zenodo.3242074.',
+      createMockContext(),
+    );
+
+    expect(resolved).toEqual({
+      found: false,
+      lookupDoi: '10.5281/zenodo.3242074',
+      lookup: { kind: 'registered', agency: 'DataCite', citation: { title: 'Zenodo work' } },
+    });
+  });
+
+  it('propagates non-404 errors immediately without retrying', async () => {
+    serveRaw('down', { status: 503 });
+
+    await expect(
+      settle(
+        resolveWorkWithPunctuationRetry(service, '10.1038/S41586-020-2649-2.', createMockContext()),
+      ),
+    ).rejects.toMatchObject({ data: { reason: 'upstream_unavailable' } });
+
+    expect(http.calls.every((c) => c.request.url.endsWith('10.1038%2FS41586-020-2649-2.'))).toBe(
+      true,
+    );
+  });
+
+  it('propagates 429 rate_limited and request_timeout without retrying the stripped DOI', async () => {
+    serveRaw('slow down', { status: 429, headers: { 'retry-after': '1' } });
+
+    await expect(
+      settle(
+        resolveWorkWithPunctuationRetry(service, '10.1038/S41586-020-2649-2.', createMockContext()),
+      ),
+    ).rejects.toMatchObject({ data: { reason: 'rate_limited' } });
+
+    expect(http.calls.every((c) => c.request.url.endsWith('10.1038%2FS41586-020-2649-2.'))).toBe(
+      true,
+    );
+
+    http.reset();
+    http.route({
+      match: /\/works\//,
+      respond: (req) => hang(req),
+    });
+
+    await expect(
+      settle(
+        resolveWorkWithPunctuationRetry(service, '10.1038/S41586-020-2649-2.', createMockContext()),
+      ),
+    ).rejects.toMatchObject({ data: { reason: 'request_timeout' } });
+
+    expect(http.calls.every((c) => c.request.url.endsWith('10.1038%2FS41586-020-2649-2.'))).toBe(
+      true,
+    );
   });
 });

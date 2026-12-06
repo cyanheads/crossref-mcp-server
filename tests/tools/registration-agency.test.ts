@@ -90,6 +90,43 @@ describe('notFoundDetail', () => {
       },
     });
   });
+
+  it('names lookupDoi in registered DOI messages when lookup ran on a stripped DOI', () => {
+    const punctuatedMessage = 'No Crossref record for DOI: 10.5281/zenodo.3242074.';
+    const stripped = '10.5281/zenodo.3242074';
+    expect(
+      notFoundDetail({
+        subject: 'doi',
+        message: punctuatedMessage,
+        recovery: DOI_RECOVERY,
+        lookup: { kind: 'registered', agency: 'DataCite', citation: { title: 'Zenodo work' } },
+        lookupDoi: stripped,
+      }),
+    ).toEqual({
+      message: `${punctuatedMessage} — ${stripped} is registered with DataCite, not Crossref. DataCite's citation: title "Zenodo work".`,
+      data: {
+        registrationAgency: 'DataCite',
+        citation: { title: 'Zenodo work' },
+        recovery: {
+          hint: "No Crossref tool can return a DOI registered with DataCite; query DataCite's metadata service for it.",
+        },
+      },
+    });
+
+    expect(
+      notFoundDetail({
+        subject: 'doi',
+        message: 'No Crossref record for DOI: 10.13039/100000001.',
+        recovery: DOI_RECOVERY,
+        lookup: { kind: 'registered', agency: 'Crossref' },
+        lookupDoi: '10.13039/100000001',
+      }),
+    ).toMatchObject({
+      message:
+        'No Crossref record for DOI: 10.13039/100000001. — Crossref registered 10.13039/100000001 but serves no work record for it.',
+      data: { registrationAgency: 'Crossref' },
+    });
+  });
 });
 
 /**

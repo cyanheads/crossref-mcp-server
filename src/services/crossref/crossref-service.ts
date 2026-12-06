@@ -47,6 +47,7 @@ import {
   REQUEST_TIMEOUT,
   rateLimitHint,
   SORT_CURSOR_CONFLICT,
+  STYLE_NOT_FOUND,
   UNKNOWN_FILTER,
   UPSTREAM_UNAVAILABLE,
   upstreamEntryForStatus,
@@ -82,6 +83,94 @@ const _packageVersion = readPackageVersion();
  */
 export function normalizeDoi(raw: string): string {
   return raw.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:/i, '');
+}
+
+/**
+ * Strip trailing sentence punctuation that callers routinely sweep up when copying a DOI from
+ * prose (`.`, `,`, `;`, `:`, `"`, `'`, plus unbalanced `)` or `]`). Never runs before a 404 — a
+ * registered DOI that genuinely ends in `.` or a balanced `)` resolves untouched on the first
+ * attempt.
+ *
+ * Counts `(`/`[` openers against `)`/`]` closers at most once in a single linear pass, only if
+ * the right-to-left scan reaches a closing delimiter, so worst-case cost is O(n) with no regex
+ * backtracking and clean DOIs return in O(1).
+ */
+export function stripTrailingDoiPunctuation(doi: string): string {
+  let end = doi.length;
+  let counted = false;
+  let openParen = 0;
+  let closeParen = 0;
+  let openBracket = 0;
+  let closeBracket = 0;
+
+  while (end > 0) {
+    const ch = doi[end - 1];
+    if (ch === '.' || ch === ',' || ch === ';' || ch === ':' || ch === '"' || ch === "'") {
+      end--;
+      continue;
+    }
+    if (ch === ')' || ch === ']') {
+      if (!counted) {
+        for (let i = 0; i < end; i++) {
+          const c = doi[i];
+          if (c === '(') openParen++;
+          else if (c === ')') closeParen++;
+          else if (c === '[') openBracket++;
+          else if (c === ']') closeBracket++;
+        }
+        counted = true;
+      }
+      if (ch === ')' && closeParen > openParen) {
+        closeParen--;
+        end--;
+        continue;
+      }
+      if (ch === ']' && closeBracket > openBracket) {
+        closeBracket--;
+        end--;
+        continue;
+      }
+    }
+    break;
+  }
+
+  return end === doi.length ? doi : doi.slice(0, end);
+}
+
+/** Whether a bare DOI carries a non-empty suffix after its prefix slash (`10.NNNN/` has none). */
+function hasDoiSuffix(doi: string): boolean {
+  const slash = doi.indexOf('/');
+  return slash !== -1 && slash < doi.length - 1;
+}
+
+/** Outcome of looking up a bare DOI with a single 404 retry after stripping trailing punctuation. */
+export type WorkResolution =
+  | { found: true; raw: RawCrossrefWork; resolvedDoi: string; retriedFrom?: string }
+  | { found: false; lookup: RegistrationLookup; lookupDoi?: string };
+
+/**
+ * Look up a bare DOI, retrying once on HTTP 404 without trailing sentence punctuation when
+ * stripping changes the DOI and leaves a non-empty suffix after `/`. Non-404 errors propagate
+ * immediately without retrying. On a double miss, queries the DOI registry with the stripped DOI
+ * when valid — never with an empty-suffix prefix like `10.1038/`, which doiRA reports as Crossref.
+ */
+export async function resolveWorkWithPunctuationRetry(
+  svc: Pick<CrossrefService, 'getWork' | 'getDoiRegistration'>,
+  doi: string,
+  ctx: Context,
+): Promise<WorkResolution> {
+  const first = await svc.getWork(doi, ctx);
+  if (first) return { found: true, raw: first, resolvedDoi: doi };
+
+  const stripped = stripTrailingDoiPunctuation(doi);
+  const retryDoi = stripped !== doi && hasDoiSuffix(stripped) ? stripped : undefined;
+  if (retryDoi) {
+    const second = await svc.getWork(retryDoi, ctx);
+    if (second) return { found: true, raw: second, resolvedDoi: retryDoi, retriedFrom: doi };
+  }
+
+  const lookup = await svc.getDoiRegistration(retryDoi ?? doi, ctx);
+  return { found: false, lookup, ...(retryDoi && { lookupDoi: retryDoi }) };
 }
 
 /** Crossref works search options. */
@@ -633,16 +722,24 @@ export class CrossrefService {
       if (tooLarge) return tooLarge;
     }
 
+    return this.classifyUpstreamStatus(response);
+  }
+
+  /**
+   * Map a non-2xx Crossref response whose status was not already handled as a structured
+   * rejection onto the upstream contract.
+   *
+   * Neither the URL nor the body reaches `error.data`, which is forwarded to the caller.
+   * `includeUrl` is left at its default: the framework stopped putting `response.url` there
+   * in 0.13.4, and this server's base URL is operator-set. `captureBody` is turned off: a
+   * Crossref 5xx body is a Java exception with a stack excerpt, which tells the caller
+   * nothing to do, and the status and message already say what failed. A 500 or 406 body may
+   * already have been read before this runs; with `captureBody` off the status, status text, and
+   * `Retry-After` are all this reads. `request()` and `requestCitation()` log the URL on the sink
+   * an operator reads.
+   */
+  private async classifyUpstreamStatus(response: Response): Promise<McpError> {
     const retryAfter = response.headers.get('retry-after');
-    /**
-     * Neither the URL nor the body reaches `error.data`, which is forwarded to the caller.
-     * `includeUrl` is left at its default: the framework stopped putting `response.url` there
-     * in 0.13.4, and this server's base URL is operator-set. `captureBody` is turned off: a
-     * Crossref 5xx body is a Java exception with a stack excerpt, which tells the caller
-     * nothing to do, and the status and message already say what failed. A 500's body may
-     * already have been read above; with `captureBody` off the status, status text, and
-     * `Retry-After` are all this reads. `request()` logs the URL on the sink an operator reads.
-     */
     const error = await httpErrorFromResponse(response, {
       service: 'Crossref',
       captureBody: false,
@@ -653,9 +750,10 @@ export class CrossrefService {
     return upstreamError(entry, error.message, {
       data: error.data,
       /**
-       * The one 429 throw site: the deadline's report of a 429 and the published-version lookup
-       * rethrow this error, hint included. The concrete wait is only reachable from content[]
-       * through the hint — error.data.retryAfter never reaches a content-only client.
+       * The one 429 throw site: the deadline's report of a 429, the citation batch, and the
+       * published-version lookup all rethrow this error, hint included. The concrete wait is only
+       * reachable from content[] through the hint — error.data.retryAfter never reaches a
+       * content-only client.
        */
       hint:
         entry.code === JsonRpcErrorCode.RateLimited
@@ -684,10 +782,11 @@ export class CrossrefService {
   }
 
   /**
-   * The works whose own records name `doi` as their preprint (`has-preprint`) — the published
+   * The works whose own records name `dois` as their preprint (`has-preprint`) — the published
    * version a preprint's record can leave out while the article's record still names the
-   * preprint. Read after a preprint's record, with `doi` spelled as that record spells it:
-   * `relation.object` matches case-sensitively, and Crossref returns DOIs lowercased.
+   * preprint. `relation.object` matches case-sensitively, so a caller may pass both Crossref's
+   * lowercased `raw.DOI` and a mixed-case caller spelling; all distinct spellings are ORed in
+   * one `/works` request.
    *
    * Best effort, as the registry lookup is: one attempt with no retry, inside one
    * `CROSSREF_TIMEOUT_MS` window of its own composed with the caller's signal, so the call ends
@@ -698,9 +797,16 @@ export class CrossrefService {
    * without a request being sent. A failure is logged with its URL through the Pino-only
    * `logger`, as `request()` logs one.
    */
-  async getPublishedVersions(doi: string, ctx: Context): Promise<PublishedVersionsLookup> {
+  async getPublishedVersions(
+    dois: string | readonly string[],
+    ctx: Context,
+  ): Promise<PublishedVersionsLookup> {
+    const spellings = typeof dois === 'string' ? [dois] : [...new Set(dois)];
+    if (spellings.length === 0) {
+      throw new Error('getPublishedVersions requires at least one DOI spelling.');
+    }
     const params = new URLSearchParams({
-      filter: `relation.type:has-preprint,relation.object:${doi}`,
+      filter: `relation.type:has-preprint,${spellings.map((d) => `relation.object:${d}`).join(',')}`,
       rows: String(PUBLISHED_VERSION_ROWS),
       select: 'DOI,type,title',
     });
@@ -1039,6 +1145,443 @@ export class CrossrefService {
     );
     return toWorksSearchResult(envelope.message);
   }
+
+  /**
+   * Format citations for a deduplicated batch of DOIs via `/works/{doi}/transform`.
+   *
+   * Runs up to 3 requests in flight when `CROSSREF_MAILTO` is configured (polite pool) and 1
+   * when anonymous (`public-single` advertises `x-concurrency-limit: 1`), bounded by one 45 s
+   * batch deadline (`CROSSREF_TIMEOUT_MS` when longer) so a 25-DOI batch settles inside the
+   * 60 s MCP client default. HTTP 308 DOI aliases are followed transparently by `fetch`.
+   *
+   * Caller cancellation (`ctx.signal`) throws `RequestCancelled` immediately without degrading
+   * to partial results. HTTP 406 (`style_not_found`) and exhausted HTTP 429 (`rate_limited`)
+   * abort remaining pending work immediately and rethrow call-level. HTTP 404 returns per-item
+   * `doi_not_found` without calling `doi.org/doiRA/`. Partial transient failures
+   * (`request_timeout`, `upstream_unavailable`) are preserved per-item beside other outcomes; if
+   * every item fails with a transient outage, the call throws that upstream failure.
+   */
+  async formatCitations(
+    dois: readonly string[],
+    options: { format: CitationFormat; style?: string | undefined },
+    ctx: Context,
+  ): Promise<CitationItemResult[]> {
+    if (ctx.signal.aborted) {
+      throw requestCancelled('Crossref citation request cancelled by caller.', undefined, {
+        cause: ctx.signal.reason,
+      });
+    }
+    if (dois.length === 0) return [];
+
+    const { format, style } = options;
+    const accept = citationAcceptHeader(format, style);
+    const concurrency = Math.min(
+      dois.length,
+      this.sendsMailto ? CITATION_CONCURRENCY_POLITE : CITATION_CONCURRENCY_ANONYMOUS,
+    );
+    const batchDeadlineMs = Math.max(CITATION_BATCH_DEADLINE_MS, this.timeoutMs);
+    const batchEndMs = Date.now() + batchDeadlineMs;
+
+    const batchController = new AbortController();
+    const batchTimeoutReason = new DOMException(
+      `Crossref citation batch timed out after ${batchDeadlineMs}ms.`,
+      'TimeoutError',
+    );
+    const batchTimer = setTimeout(() => batchController.abort(batchTimeoutReason), batchDeadlineMs);
+
+    const fatalController = new AbortController();
+    let fatalError: McpError | undefined;
+
+    const batchSignal = AbortSignal.any([
+      ctx.signal,
+      batchController.signal,
+      fatalController.signal,
+    ]);
+
+    const results = new Array<CitationItemResult | undefined>(dois.length).fill(undefined);
+    const transientErrors = new Array<McpError | undefined>(dois.length).fill(undefined);
+    let nextIndex = 0;
+
+    const worker = async () => {
+      while (true) {
+        if (ctx.signal.aborted || fatalError || batchController.signal.aborted) return;
+        const index = nextIndex++;
+        if (index >= dois.length) return;
+        const doi = dois[index];
+        if (doi === undefined) return;
+
+        const remainingBatchMs = batchEndMs - Date.now();
+        if (remainingBatchMs <= 1) {
+          const timeoutErr = this.batchDeadlineTimeout(batchDeadlineMs);
+          results[index] = {
+            doi,
+            status: 'error',
+            reason: 'request_timeout',
+            message: timeoutErr.message,
+          };
+          transientErrors[index] = timeoutErr;
+          continue;
+        }
+
+        try {
+          const citation = await this.requestCitation({
+            doi,
+            format,
+            style,
+            accept,
+            ctx,
+            batchSignal,
+            remainingBatchMs,
+            batchDeadlineMs,
+            isBatchExpired: () => batchController.signal.aborted,
+            isFatalAborted: () => fatalController.signal.aborted,
+          });
+          if (citation === null) {
+            results[index] = {
+              doi,
+              status: 'error',
+              reason: 'doi_not_found',
+              message: `No Crossref record for DOI: ${doi}`,
+            };
+          } else {
+            results[index] = { doi, status: 'ok', citation };
+          }
+        } catch (err) {
+          if (ctx.signal.aborted) {
+            fatalController.abort(ctx.signal.reason);
+            return;
+          }
+          if (fatalController.signal.aborted) return;
+
+          if (
+            err instanceof McpError &&
+            (err.data?.reason === STYLE_NOT_FOUND.reason ||
+              err.code === JsonRpcErrorCode.RateLimited)
+          ) {
+            fatalError = err;
+            fatalController.abort(err);
+            return;
+          }
+
+          if (
+            err instanceof McpError &&
+            (err.data?.reason === REQUEST_TIMEOUT.reason ||
+              err.data?.reason === UPSTREAM_UNAVAILABLE.reason)
+          ) {
+            const reason =
+              err.data.reason === REQUEST_TIMEOUT.reason
+                ? 'request_timeout'
+                : 'upstream_unavailable';
+            results[index] = { doi, status: 'error', reason, message: err.message };
+            transientErrors[index] = err;
+            continue;
+          }
+
+          fatalError =
+            err instanceof McpError
+              ? err
+              : upstreamError(UPSTREAM_UNAVAILABLE, causeOf(err), { cause: err });
+          fatalController.abort(fatalError);
+          return;
+        }
+      }
+    };
+
+    try {
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    } finally {
+      clearTimeout(batchTimer);
+    }
+
+    if (ctx.signal.aborted) {
+      throw requestCancelled('Crossref citation request cancelled by caller.', undefined, {
+        cause: ctx.signal.reason,
+      });
+    }
+    if (fatalError) throw fatalError;
+
+    const finalResults: CitationItemResult[] = dois.map((doi, i) => {
+      const settled = results[i];
+      if (settled !== undefined) return settled;
+      const timeoutErr = this.batchDeadlineTimeout(batchDeadlineMs);
+      transientErrors[i] = timeoutErr;
+      return {
+        doi,
+        status: 'error',
+        reason: 'request_timeout',
+        message: timeoutErr.message,
+      };
+    });
+
+    if (transientErrors.every((err) => err !== undefined)) {
+      const firstError = transientErrors[0];
+      if (firstError) throw firstError;
+    }
+
+    return finalResults;
+  }
+
+  /**
+   * Retry boundary for one `/works/{doi}/transform` text request inside a citation batch.
+   * Shares `withRetry`, per-attempt timeout, polite-pool `User-Agent`, HTML/empty-200 guards,
+   * and Pino-only URL logging with `request()`, while respecting the enclosing batch deadline
+   * and fast-abort signal. Returns `null` on HTTP 404.
+   */
+  private async requestCitation(opts: {
+    doi: string;
+    format: CitationFormat;
+    style: string | undefined;
+    accept: string;
+    ctx: Context;
+    batchSignal: AbortSignal;
+    remainingBatchMs: number;
+    batchDeadlineMs: number;
+    isBatchExpired: () => boolean;
+    isFatalAborted: () => boolean;
+  }): Promise<string | null> {
+    const {
+      doi,
+      format,
+      style,
+      accept,
+      ctx,
+      batchSignal,
+      remainingBatchMs,
+      batchDeadlineMs,
+      isBatchExpired,
+      isFatalAborted,
+    } = opts;
+    const url = `${this.baseUrl}/works/${encodeURIComponent(doi)}/transform`;
+    const itemDeadlineMs = Math.min(this.requestDeadlineMs, remainingBatchMs);
+    let rateLimit: McpError | undefined;
+    try {
+      return await withRetry(
+        async ({ signal, remainingMs }) => {
+          if (remainingMs <= 1) {
+            if (!signal.aborted) {
+              await new Promise<void>((resolve) =>
+                signal.addEventListener('abort', () => resolve(), { once: true }),
+              );
+            }
+            throw isBatchExpired()
+              ? this.batchDeadlineTimeout(batchDeadlineMs)
+              : this.deadlineTimeout();
+          }
+          using deadline = this.openDeadline(ctx, signal);
+          try {
+            return await this.attemptText({ url, accept, format, style, deadline, ctx });
+          } catch (err) {
+            if (!deadline.cut()) {
+              rateLimit =
+                err instanceof McpError && err.code === JsonRpcErrorCode.RateLimited
+                  ? err
+                  : undefined;
+            }
+            throw err;
+          }
+        },
+        {
+          operation: 'Crossref citation request',
+          baseDelayMs: 1_000,
+          signal: batchSignal,
+          deadlineMs: itemDeadlineMs,
+        },
+      );
+    } catch (err) {
+      if (ctx.signal.aborted) {
+        throw err instanceof McpError && err.code === JsonRpcErrorCode.RequestCancelled
+          ? err
+          : requestCancelled('Crossref citation request cancelled by caller.', undefined, {
+              cause: err,
+            });
+      }
+      if (isFatalAborted()) throw err;
+
+      let failure = err;
+      if (isBatchExpired()) {
+        failure = rateLimit ?? this.batchDeadlineTimeout(batchDeadlineMs, err);
+      } else if (err instanceof McpError && err.data?.reason === 'retry_deadline_exceeded') {
+        failure =
+          rateLimit ??
+          (err.cause instanceof McpError ? err.cause : this.deadlineTimeout(err.cause));
+      }
+      logger.warning('Crossref request failed', withExtra(ctx, { url, cause: causeOf(failure) }));
+      throw failure;
+    }
+  }
+
+  /**
+   * One attempt at `/works/{doi}/transform`. Returns `null` on HTTP 404 (without retrying or
+   * calling `doi.org/doiRA/`), normalizes outer whitespace per format on 200, and rejects HTML
+   * error pages or empty 200 bodies as retryable `upstream_unavailable`.
+   */
+  private async attemptText(opts: {
+    url: string;
+    accept: string;
+    format: CitationFormat;
+    style: string | undefined;
+    deadline: Deadline;
+    ctx: Context;
+  }): Promise<string | null> {
+    const { url, accept, format, style, deadline, ctx } = opts;
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        signal: deadline.signal,
+        headers: { 'User-Agent': this.userAgent, Accept: accept },
+      });
+    } catch (err) {
+      throw this.transportError(err, deadline, ctx);
+    }
+
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return null;
+    }
+
+    if (!response.ok) throw await this.textResponseError(response, format, style);
+
+    let text: string;
+    try {
+      text = await response.text();
+    } catch (err) {
+      throw this.transportError(err, deadline, ctx);
+    }
+
+    if (/^\s*<(!DOCTYPE\s+html|html[\s>])/i.test(text)) {
+      throw upstreamError(
+        UPSTREAM_UNAVAILABLE,
+        'Crossref returned HTML instead of a citation — likely rate-limited or under maintenance.',
+      );
+    }
+
+    if (!/\S/.test(text)) {
+      throw upstreamError(UPSTREAM_UNAVAILABLE, 'Crossref returned HTTP 200 with an empty body.');
+    }
+
+    return normalizeCitationText(text, format);
+  }
+
+  /**
+   * Convert a non-2xx, non-404 `/works/{doi}/transform` response into a classified `McpError`.
+   * Reads a 406 body under `readBoundedText` regardless of `content-type` (Crossref sends
+   * `content-type: text/x-bibliography` with JSON `{"code":"style-not-found",...}`) and keeps
+   * the request URL and any raw 5xx body off `error.data`.
+   */
+  private async textResponseError(
+    response: Response,
+    format: CitationFormat,
+    style: string | undefined,
+  ): Promise<McpError> {
+    if (response.status === 406) {
+      const body = await readBoundedText(
+        response,
+        SERVER_ERROR_BODY_LIMIT_BYTES,
+        SERVER_ERROR_BODY_LIMIT_MS,
+      );
+      let isStyleNotFound = false;
+      if (body !== undefined) {
+        try {
+          const parsed = JSON.parse(body) as { code?: unknown } | null;
+          isStyleNotFound = parsed?.code === 'style-not-found';
+        } catch {
+          // Non-JSON 406 body; fall back to format check below.
+        }
+      }
+      if (isStyleNotFound || format === 'text') {
+        return upstreamError(
+          STYLE_NOT_FOUND,
+          style
+            ? `Crossref rejected CSL style "${style}" (HTTP 406: style not found).`
+            : 'Crossref rejected the requested citation style (HTTP 406: style not found).',
+          { data: style ? { style } : undefined },
+        );
+      }
+    }
+
+    return this.classifyUpstreamStatus(response);
+  }
+
+  /** The batch deadline ran out before all DOIs in a citation batch settled. */
+  private batchDeadlineTimeout(batchDeadlineMs: number, cause?: unknown): McpError {
+    return upstreamError(
+      REQUEST_TIMEOUT,
+      `Crossref did not answer within the ${batchDeadlineMs}ms citation batch deadline.`,
+      { data: { deadlineMs: batchDeadlineMs }, cause },
+    );
+  }
+}
+
+/** Citation output formats supported by `/works/{doi}/transform`. */
+export type CitationFormat = 'bibtex' | 'ris' | 'text';
+
+/** Default CSL style ID when `format` is `"text"` and `style` is omitted or blank. */
+export const DEFAULT_CITATION_STYLE = 'apa';
+
+/**
+ * Per-DOI outcome from `CrossrefService.formatCitations`. Every input DOI lands in one of these
+ * two states in deduplicated input order.
+ */
+export type CitationItemResult =
+  | { doi: string; status: 'ok'; citation: string }
+  | {
+      doi: string;
+      status: 'error';
+      reason: 'doi_not_found' | 'request_timeout' | 'upstream_unavailable';
+      message: string;
+    };
+
+/**
+ * Total deadline bounding an entire `formatCitations` batch (raised to `CROSSREF_TIMEOUT_MS`
+ * when longer), sized to settle inside the 60 s default MCP client timeout even under retries.
+ */
+const CITATION_BATCH_DEADLINE_MS = 45_000;
+
+/** Max concurrent `/transform` requests with `CROSSREF_MAILTO` set (polite pool). */
+const CITATION_CONCURRENCY_POLITE = 3;
+
+/** Max concurrent `/transform` requests without `CROSSREF_MAILTO` (`public-single` advertises 1). */
+const CITATION_CONCURRENCY_ANONYMOUS = 1;
+
+/** Build the `Accept` header for `/works/{doi}/transform`. */
+function citationAcceptHeader(format: CitationFormat, style?: string): string {
+  switch (format) {
+    case 'bibtex':
+      return 'application/x-bibtex';
+    case 'ris':
+      return 'application/x-research-info-systems';
+    case 'text':
+      return `text/x-bibliography; style=${style ?? DEFAULT_CITATION_STYLE}`;
+  }
+}
+
+/**
+ * Strip only leading and trailing CR/LF characters, preserving horizontal whitespace such as
+ * the trailing space on a RIS end-of-record tag (`ER  - `). Linear scan with no regex.
+ */
+export function stripOuterNewlines(value: string): string {
+  let start = 0;
+  while (
+    start < value.length &&
+    (value.charCodeAt(start) === 10 || value.charCodeAt(start) === 13)
+  ) {
+    start++;
+  }
+  let end = value.length;
+  while (end > start && (value.charCodeAt(end - 1) === 10 || value.charCodeAt(end - 1) === 13)) {
+    end--;
+  }
+  return value.slice(start, end);
+}
+
+/**
+ * Normalize outer whitespace on a `/works/{doi}/transform` body without altering citation
+ * content: BibTeX carries a leading space (` @article{...}`) and some CSL styles carry outer
+ * newlines (`iso690-author-date-en`), while RIS ends with a meaningful trailing space on
+ * `ER  - ` that must be preserved.
+ */
+export function normalizeCitationText(text: string, format: CitationFormat): string {
+  return format === 'ris' ? stripOuterNewlines(text) : text.trim();
 }
 
 /**

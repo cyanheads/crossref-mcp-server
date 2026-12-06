@@ -55,15 +55,18 @@ export type NotFoundDetail = {
 /**
  * Build the not-found message, hint, and agency for one registry answer. `message` and `recovery`
  * are the tool's own not-found text and declared recovery: the message leads every branch, and an
- * absent `data.recovery` leaves the declared recovery as the hint the framework sends.
+ * absent `data.recovery` leaves the declared recovery as the hint the framework sends. When the
+ * registry lookup ran on a stripped DOI (e.g. without trailing punctuation), `lookupDoi` names it
+ * in the registered branches so callers do not send the punctuated DOI to another agency.
  */
 export function notFoundDetail(args: {
   subject: 'doi' | 'prefix';
   message: string;
   recovery: string;
   lookup: RegistrationLookup;
+  lookupDoi?: string | undefined;
 }): NotFoundDetail {
-  const { subject, message, recovery, lookup } = args;
+  const { subject, message, recovery, lookup, lookupDoi } = args;
   const noun = subject === 'doi' ? 'DOI' : 'prefix';
   switch (lookup.kind) {
     case 'unknown':
@@ -90,7 +93,7 @@ export function notFoundDetail(args: {
           };
         }
         return {
-          message: `${message} — Crossref registered this DOI but serves no work record for it.`,
+          message: `${message} — Crossref registered ${lookupDoi ?? 'this DOI'} but serves no work record for it.`,
           data: {
             registrationAgency: agency,
             recovery: {
@@ -100,8 +103,9 @@ export function notFoundDetail(args: {
         };
       }
       const citation = lookup.citation && citationOf(lookup.citation);
+      const registeredSubject = subject === 'doi' && lookupDoi ? lookupDoi : 'it';
       return {
-        message: `${message} — it is registered with ${agency}, not Crossref.${citation ? ` ${citationSentence(agency, citation)}` : ''}`,
+        message: `${message} — ${registeredSubject} is registered with ${agency}, not Crossref.${citation ? ` ${citationSentence(agency, citation)}` : ''}`,
         data: {
           registrationAgency: agency,
           ...(citation && { citation }),

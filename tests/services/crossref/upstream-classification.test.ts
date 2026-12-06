@@ -86,6 +86,7 @@ function startWithoutMailto(): void {
     mailto: undefined,
     baseUrl: BASE_URL,
     timeoutMs: 10_000,
+    clampLimits: true,
   });
   initCrossrefService();
 }
@@ -1308,6 +1309,7 @@ describe('the request deadline', () => {
       mailto: 'test@example.com',
       baseUrl: BASE_URL,
       timeoutMs: 40_000,
+      clampLimits: true,
     });
     initCrossrefService();
     http.route({ match: WORKS_ROUTE, respond: hang });
@@ -2271,6 +2273,7 @@ describe('a page too large for Crossref to assemble', () => {
         mailto: 'test@example.com',
         baseUrl: BASE_URL,
         timeoutMs: 1_000,
+        clampLimits: true,
       });
       initCrossrefService();
       serveStalled500();

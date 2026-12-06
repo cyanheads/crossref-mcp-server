@@ -141,11 +141,13 @@ const BLOCK_OPENER = new RegExp(
     /** An ordered list: up to nine digits, then a `.` or `)`. */
     String.raw`\d{1,9}[.)](?=[ \t]|$)`,
     /**
-     * A thematic break or a setext underline — a line of nothing but `-` or `=`. This one costs
-     * more than a marker: the line is consumed whole, and a setext underline takes the label
-     * `format()` wrote above it and turns that into a heading.
+     * A thematic break or a setext underline — a line of nothing but `-` or `=` (with optional
+     * trailing spaces/tabs), or hyphens separated by spaces/tabs (`-- -`). This one costs more
+     * than a marker: the line is consumed whole, and a setext underline takes the label or
+     * citation line `format()` wrote above it and turns that into a heading.
      */
-    '[-=]+$',
+    '[-=]+(?=[ \\t]*$)',
+    '-(?=[ \\t-]*$)',
     /**
      * A link reference definition: a bracketed label, then `:`. The renderer consumes it whole,
      * label and destination alike. The colon is either the value's own or the one `format()`

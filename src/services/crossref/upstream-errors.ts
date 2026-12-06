@@ -190,6 +190,23 @@ export const PAGE_TOO_LARGE = {
 } as const satisfies ErrorContract;
 
 /**
+ * Crossref rejected the CSL style ID requested on `/works/{doi}/transform`: it answers HTTP 406
+ * with `content-type: text/x-bibliography` and a JSON body naming `style-not-found`. Classified
+ * in `CrossrefService` without retrying, and aborts the whole citation batch because the style
+ * applies to every DOI in the call. Every recovery style listed below was verified live against
+ * `/works/{doi}/transform` (`vancouver` and `chicago-note-bibliography` are rejected by Crossref).
+ */
+export const STYLE_NOT_FOUND = {
+  reason: 'style_not_found',
+  code: JsonRpcErrorCode.ValidationError,
+  thrownBy: 'service',
+  retryable: false,
+  when: 'Crossref rejected the requested CSL style ID on /works/{doi}/transform with HTTP 406 (style-not-found).',
+  recovery:
+    'Use a supported Crossref CSL style ID such as apa, ieee, chicago-author-date, elsevier-vancouver, nature, or modern-language-association, or omit style to default to apa.',
+} as const satisfies ErrorContract;
+
+/**
  * Values an entry's `recovery` quotes for the caller to send back as written. Whenever
  * `upstreamError` puts that recovery on the wire, it declares them as the error's `literals`,
  * so `content[]` renders each as a code span — escaped, the `*` that restarts a cursor walk

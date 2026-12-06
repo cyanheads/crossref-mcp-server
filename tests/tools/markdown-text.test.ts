@@ -262,7 +262,10 @@ describe('mdTextAtLineStart', () => {
   it('escapes a value that is nothing but break marks', () => {
     expect(mdTextAtLineStart('-')).toBe('\\-');
     expect(mdTextAtLineStart('---')).toBe('--\\-');
+    expect(mdTextAtLineStart('--- ')).toBe('--\\- ');
     expect(mdTextAtLineStart('===')).toBe('==\\=');
+    expect(mdTextAtLineStart('=== \t')).toBe('==\\= \t');
+    expect(mdTextAtLineStart('-- -')).toBe('\\-- -');
   });
 
   /**
@@ -346,6 +349,12 @@ describe('mdTextAtLineStart', () => {
   it.each([
     ['a run of digits', (size: number) => '9'.repeat(size)],
     ['a run of hyphens', (size: number) => '-'.repeat(size)],
+    [
+      'hyphens followed by spaces then non-break text',
+      (size: number) =>
+        `${'-'.repeat(Math.floor(size / 2))}${' '.repeat(Math.floor(size / 2) - 1)}x`,
+    ],
+    ['spaced hyphens ending in non-break text', (size: number) => `${repeatTo('- ', size - 1)}x`],
     ['a heading marker before quote markers', (size: number) => `#${'>'.repeat(size - 1)}`],
     ['an unclosed label', (size: number) => `[${'a'.repeat(size - 1)}`],
     ['an unclosed label of backslashes', (size: number) => `[${'\\'.repeat(size - 1)}`],
