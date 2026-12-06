@@ -457,7 +457,7 @@ describe('crossref_format_citations', () => {
 
       expect(result.isError).toBeFalsy();
       expect(http.calls).toHaveLength(2);
-      expect(http.calls.every((call) => call.request.url.startsWith(BASE_URL))).toBe(true);
+      expect(http.calls.every((call) => new URL(call.request.url).origin === BASE_URL)).toBe(true);
       expect(result.structuredContent).toEqual({
         format: 'bibtex',
         results: [
