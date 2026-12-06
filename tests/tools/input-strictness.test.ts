@@ -55,6 +55,7 @@ const VALID_INPUT: Record<string, Record<string, unknown>> = {
   crossref_search_works: { query: 'CRISPR' },
   crossref_search_journals: { query: 'Nature' },
   crossref_search_funders: { query: 'National Science Foundation' },
+  crossref_format_citations: { dois: ['10.1038/171737a0'], format: 'bibtex' },
 };
 
 describe('the argument contract every tool advertises', () => {

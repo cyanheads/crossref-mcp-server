@@ -16,6 +16,7 @@ vi.mock('@/services/crossref/crossref-service.js', async (importOriginal) => {
   return { ...actual, getCrossrefService: vi.fn() };
 });
 
+import { formatCitationsTool } from '@/mcp-server/tools/definitions/format-citations.tool.js';
 import { getMemberTool } from '@/mcp-server/tools/definitions/get-member.tool.js';
 import { getPrefixTool } from '@/mcp-server/tools/definitions/get-prefix.tool.js';
 import { getReferencesTool } from '@/mcp-server/tools/definitions/get-references.tool.js';
@@ -53,6 +54,7 @@ const service = {
   searchFunders: vi.fn(),
   getJournalWorks: vi.fn(),
   getFunderWorks: vi.fn(),
+  formatCitations: vi.fn(),
 };
 
 beforeEach(() => {
@@ -552,4 +554,149 @@ describe('the heading every tool renders from a deposited name', () => {
       expect(headingTexts(result.content.map(blockText).join('\n'))).toContain(CLOSING);
     });
   }
+});
+
+/** Extract every fenced/indented `code_block` node's `{ info, literal }` from a CommonMark doc. */
+function codeBlocks(markdown: string): Array<{ info: string; literal: string }> {
+  const blocks: Array<{ info: string; literal: string }> = [];
+  const walker = new Parser().parse(markdown).walker();
+  for (let step = walker.next(); step; step = walker.next()) {
+    if (step.entering && step.node.type === 'code_block') {
+      blocks.push({ info: step.node.info ?? '', literal: step.node.literal ?? '' });
+    }
+  }
+  return blocks;
+}
+
+describe('crossref_format_citations Markdown parity', () => {
+  it('round-trips bibtex citations inside dynamic-length backtick fences including triple and quad backticks', async () => {
+    const bibtex =
+      '@article{TEST_2024,\n  title={Code ```fence``` and ````quad```` with <p> &amp; *stars*},\n  note={trailing \\}\n}';
+    service.formatCitations.mockResolvedValue([
+      { doi: '10.1000/bib', status: 'ok', citation: bibtex },
+    ]);
+
+    const result = await runToolContract(formatCitationsTool, {
+      dois: ['10.1000/bib'],
+      format: 'bibtex',
+    });
+
+    expect(result.structuredContent).toEqual({
+      format: 'bibtex',
+      results: [{ doi: '10.1000/bib', status: 'ok', citation: bibtex }],
+    });
+    const markdown = result.content.map(blockText).join('\n');
+    expect(markdown).toContain('`````bibtex\n');
+    const blocks = codeBlocks(markdown);
+    expect(blocks).toEqual([{ info: 'bibtex', literal: `${bibtex}\n` }]);
+  });
+
+  it('round-trips ris citations verbatim including trailing space on ER  -  and triple backticks', async () => {
+    const ris = 'TY  - JOUR\nTI  - Embedded ```backticks``` title\nER  - ';
+    service.formatCitations.mockResolvedValue([
+      { doi: '10.1000/ris', status: 'ok', citation: ris },
+    ]);
+
+    const result = await runToolContract(formatCitationsTool, {
+      dois: ['10.1000/ris'],
+      format: 'ris',
+    });
+
+    expect(result.structuredContent).toEqual({
+      format: 'ris',
+      results: [{ doi: '10.1000/ris', status: 'ok', citation: ris }],
+    });
+    const markdown = result.content.map(blockText).join('\n');
+    expect(markdown).toContain('````ris\n');
+    const blocks = codeBlocks(markdown);
+    expect(blocks).toEqual([{ info: 'ris', literal: `${ris}\n` }]);
+  });
+
+  it('escapes column-zero block openers and inline markup on text citations so CommonMark reads them back verbatim', async () => {
+    const multiline =
+      '1. Author, A. (2024). Wafers <p> at &Eng; *starred*.\n- Continuation line with [1]: ref and trailing\\';
+    service.formatCitations.mockResolvedValue([
+      { doi: '10.1000/text1', status: 'ok', citation: NORMALIZED },
+      { doi: '10.1000/text2', status: 'ok', citation: multiline },
+    ]);
+
+    const result = await runToolContract(formatCitationsTool, {
+      dois: ['10.1000/text1', '10.1000/text2'],
+      format: 'text',
+      style: 'nature',
+    });
+
+    const markdown = result.content.map(blockText).join('\n');
+    expect(markdown).toContain(ESCAPED_AT_LINE_START);
+    expect(markdown).not.toContain(NORMALIZED);
+
+    const read = renderedText(markdown);
+    expect(read).toContain(NORMALIZED);
+    expect(read).toContain(multiline);
+
+    // No citation line should have been turned into a CommonMark list or blockquote.
+    const kinds: string[] = [];
+    const walker = new Parser().parse(markdown).walker();
+    for (let step = walker.next(); step; step = walker.next()) {
+      if (step.entering) kinds.push(step.node.type);
+    }
+    expect(kinds).not.toContain('list');
+    expect(kinds).not.toContain('block_quote');
+  });
+
+  it('prevents 4-space/tab indented lines after blank lines and trailing-space underlines from becoming code blocks, headings, or thematic breaks', async () => {
+    const indented = 'Author, A. (2024).\n\n    Indented *italic* line\n\n\tTabbed *bold* line';
+    const setextTrailing = 'Author, B. (2024).\n--- \n=== \n-- -';
+    service.formatCitations.mockResolvedValue([
+      { doi: '10.1000/indent', status: 'ok', citation: indented },
+      { doi: '10.1000/setext', status: 'ok', citation: setextTrailing },
+    ]);
+
+    const result = await runToolContract(formatCitationsTool, {
+      dois: ['10.1000/indent', '10.1000/setext'],
+      format: 'text',
+      style: 'apa',
+    });
+
+    const markdown = result.content.map(blockText).join('\n');
+    expect(codeBlocks(markdown)).toEqual([]);
+
+    const kinds: string[] = [];
+    const walker = new Parser().parse(markdown).walker();
+    for (let step = walker.next(); step; step = walker.next()) {
+      if (step.entering) kinds.push(step.node.type);
+    }
+    expect(kinds.filter((k) => k === 'heading')).toHaveLength(2);
+    expect(kinds).not.toContain('thematic_break');
+
+    const read = renderedText(markdown);
+    expect(read).toContain('Indented *italic* line');
+    expect(read).toContain('Tabbed *bold* line');
+    expect(read).not.toContain('\\*italic\\*');
+    expect(read).toContain('---');
+    expect(read).toContain('===');
+    expect(read).toContain('-- -');
+  });
+
+  it('escapes per-item error messages while keeping doi, status, and reason intact', async () => {
+    service.formatCitations.mockResolvedValue([
+      {
+        doi: '10.1000/missing',
+        status: 'error',
+        reason: 'doi_not_found',
+        message: 'No Crossref record for DOI: 10.1000/missing *check* <tag>',
+      },
+    ]);
+
+    const result = await runToolContract(formatCitationsTool, {
+      dois: ['10.1000/missing'],
+      format: 'text',
+    });
+
+    const markdown = result.content.map(blockText).join('\n');
+    const read = renderedText(markdown);
+    expect(read).toContain(
+      'Reason: doi_not_found — No Crossref record for DOI: 10.1000/missing *check* <tag>',
+    );
+  });
 });
