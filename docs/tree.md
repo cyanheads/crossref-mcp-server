@@ -1,6 +1,6 @@
 # crossref-mcp-server - Directory Structure
 
-Generated on: 2026-11-21 19:08:49
+Generated on: 2026-12-05 23:22:07
 
 ```text
 crossref-mcp-server/
@@ -154,6 +154,7 @@ crossref-mcp-server/
 │   │   │   └── definitions/
 │   │   └── tools/
 │   │       ├── definitions/
+│   │       │   ├── format-citations.tool.ts
 │   │       │   ├── get-member.tool.ts
 │   │       │   ├── get-prefix.tool.ts
 │   │       │   ├── get-references.tool.ts
@@ -284,6 +285,7 @@ crossref-mcp-server/
 │   ├── tools/
 │   │   ├── cursor-notice.test.ts
 │   │   ├── date-surface.test.ts
+│   │   ├── format-citations.tool.test.ts
 │   │   ├── get-member.tool.test.ts
 │   │   ├── get-prefix.tool.test.ts
 │   │   ├── get-references.tool.test.ts
