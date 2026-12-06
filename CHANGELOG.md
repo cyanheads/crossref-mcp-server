@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.0](changelog/0.6.x/0.6.0.md) — 2026-12-05
+
+Adds crossref_format_citations for BibTeX, RIS, and CSL bibliography formatting, referencesCount on search_works, CROSSREF_CLAMP_LIMITS page-size clamping, trailing-punctuation DOI retries, DOI alias notices, case-variant preprint publishedVersions lookups, and opt-in usage reports.
+
 ## [0.5.5](changelog/0.5.x/0.5.5.md) — 2026-11-21
 
 Text a deposit escaped twice now reads as plain text; a works page too large for Crossref fails once as page_too_large, with a recovery naming how to narrow it; rate_limited hints advise setting CROSSREF_MAILTO only when the server sends none, and the server instructions no longer do; a superscript before a digit keeps its braces.
