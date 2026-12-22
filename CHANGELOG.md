@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.6.1](changelog/0.6.x/0.6.1.md) — 2026-12-21
+
+Adds record fields, funderLimit, and update records on citations; fixes numbered citation styles, citation markup, and journal and funder name searches; and reads DOIs as pasted.
+
 ## [0.6.0](changelog/0.6.x/0.6.0.md) — 2026-12-05
 
 Adds crossref_format_citations for BibTeX, RIS, and CSL bibliography formatting, referencesCount on search_works, CROSSREF_CLAMP_LIMITS page-size clamping, trailing-punctuation DOI retries, DOI alias notices, case-variant preprint publishedVersions lookups, and opt-in usage reports.

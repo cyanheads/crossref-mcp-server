@@ -1,6 +1,6 @@
 # crossref-mcp-server - Directory Structure
 
-Generated on: 2026-12-06 00:11:53
+Generated on: 2026-12-21 22:59:07
 
 ```text
 crossref-mcp-server/
@@ -166,27 +166,53 @@ crossref-mcp-server/
 │   │       │   └── search-works.tool.ts
 │   │       ├── blank-input.ts
 │   │       ├── cursor-notice.ts
+│   │       ├── doi-input.ts
 │   │       ├── grant-rows.ts
 │   │       ├── markdown-text.ts
 │   │       ├── metadata-coverage.ts
+│   │       ├── name-search-notice.ts
+│   │       ├── name-search-page.ts
 │   │       ├── page-size.ts
 │   │       ├── registration-agency.ts
+│   │       ├── search-works-fields.ts
+│   │       ├── search-works-summary.ts
+│   │       ├── work-abstract.ts
 │   │       ├── work-assertions.ts
+│   │       ├── work-contributors.ts
 │   │       ├── work-dates.ts
 │   │       ├── work-funders-licenses-links.ts
 │   │       ├── work-grants-reviews.ts
 │   │       ├── work-locators.ts
-│   │       └── work-updates.ts
+│   │       ├── work-published-versions.ts
+│   │       ├── work-relations.ts
+│   │       ├── work-titles.ts
+│   │       ├── work-updates.ts
+│   │       └── works-list.ts
 │   ├── services/
 │   │   └── crossref/
+│   │       ├── abstract-outline.ts
+│   │       ├── bounded-text.ts
+│   │       ├── citation-batch.ts
+│   │       ├── citation-text.ts
+│   │       ├── cited-works.ts
+│   │       ├── crossref-client.ts
 │   │       ├── crossref-service.ts
 │   │       ├── date-parts.ts
+│   │       ├── doi-registry.ts
+│   │       ├── doi.ts
 │   │       ├── html-entities.ts
 │   │       ├── link-text.ts
 │   │       ├── markup-text.ts
 │   │       ├── mathml.ts
+│   │       ├── name-query.ts
+│   │       ├── name-search.ts
+│   │       ├── paging.ts
+│   │       ├── published-versions.ts
 │   │       ├── types.ts
-│   │       └── upstream-errors.ts
+│   │       ├── upstream-errors.ts
+│   │       ├── upstream-rejections.ts
+│   │       ├── works-filter.ts
+│   │       └── works-query.ts
 │   └── index.ts
 ├── tests/
 │   ├── config/
@@ -234,12 +260,16 @@ crossref-mcp-server/
 │   │       ├── 10.1039_c8tx00041g.json
 │   │       ├── 10.1039_d4ra08825e_v2_review1.json
 │   │       ├── 10.1093_esj_aakag023.1154.json
+│   │       ├── 10.1093_oxfordhb_9780199355228.001.0001.json
+│   │       ├── 10.1096_fasebj.29.1_supplement.729.14.json
 │   │       ├── 10.1101_2020.03.22.002386.json
 │   │       ├── 10.1101_2025.10.16.25338155.json
 │   │       ├── 10.1101_2025.11.10.687519.json
 │   │       ├── 10.1103_physrevd.109.023023.json
 │   │       ├── 10.1109_icetce.2011.5774727.json
 │   │       ├── 10.1111_1460-6984.13007.json
+│   │       ├── 10.1136_gut.2010.223362.28.json
+│   │       ├── 10.1136_gutjnl-2012-302514d.71.json
 │   │       ├── 10.1136_gutjnl-2023-331742.json
 │   │       ├── 10.1155_2024_9760680.json
 │   │       ├── 10.11606_t.48.2015.tde-14122015-153241.json
@@ -254,6 +284,9 @@ crossref-mcp-server/
 │   │       ├── 10.22261_jea.5gsnt8.json
 │   │       ├── 10.32388_kkcnxz.json
 │   │       ├── 10.35802_220488.json
+│   │       ├── 10.4028_b-orkie8.json
+│   │       ├── 10.4135_cqresrre20081017.json
+│   │       ├── 10.4324_9781032694238.json
 │   │       ├── 10.46936_incite_60012472.json
 │   │       ├── 10.47094_978-65-6036-545-2.json
 │   │       ├── 10.47379_ls21017.json
@@ -261,13 +294,18 @@ crossref-mcp-server/
 │   │       ├── 10.52044_hfsp.lt0002402017-l.pc.gr.163608.json
 │   │       ├── 10.5256_f1000research.147174.r355552.json
 │   │       ├── 10.54499_la_p_0104_2020.json
+│   │       ├── 10.5980_jpnjurol.98.194_2.json
 │   │       ├── 10.61147_oee-00043966.json
 │   │       ├── 10.61686_aialz48365.json
 │   │       ├── 10.69777_334076.json
+│   │       ├── 10.7202_1116509ar.json
 │   │       └── 10.7554_elife.03714.json
 │   ├── helpers/
+│   │   ├── citation-requests.ts
 │   │   ├── content.ts
 │   │   ├── crossref-responses.ts
+│   │   ├── meter.ts
+│   │   ├── mock-service.ts
 │   │   └── scaling.ts
 │   ├── prompts/
 │   ├── resources/
@@ -275,17 +313,26 @@ crossref-mcp-server/
 │   │   └── agent-doc-entry.test.ts
 │   ├── services/
 │   │   └── crossref/
+│   │       ├── citation-batch.test.ts
+│   │       ├── citation-text.test.ts
+│   │       ├── crossref-client.test.ts
 │   │       ├── crossref-service.test.ts
 │   │       ├── date-parts.test.ts
+│   │       ├── doi.test.ts
 │   │       ├── html-entities.test.ts
 │   │       ├── markup-regions.test.ts
 │   │       ├── markup-text.test.ts
 │   │       ├── mathml.test.ts
+│   │       ├── name-query.test.ts
+│   │       ├── name-search.test.ts
 │   │       ├── numeric-superscripts.test.ts
-│   │       └── upstream-classification.test.ts
+│   │       ├── paging.test.ts
+│   │       ├── upstream-classification.test.ts
+│   │       └── works-filter.test.ts
 │   ├── tools/
 │   │   ├── cursor-notice.test.ts
 │   │   ├── date-surface.test.ts
+│   │   ├── doi-input.test.ts
 │   │   ├── format-citations.tool.test.ts
 │   │   ├── get-member.tool.test.ts
 │   │   ├── get-prefix.tool.test.ts
@@ -297,6 +344,8 @@ crossref-mcp-server/
 │   │   ├── markdown-text.test.ts
 │   │   ├── mathml-surface.test.ts
 │   │   ├── metadata-coverage.test.ts
+│   │   ├── name-search-notice.test.ts
+│   │   ├── name-search-twins.test.ts
 │   │   ├── page-size.test.ts
 │   │   ├── registration-agency.test.ts
 │   │   ├── search-blank-inputs.test.ts
@@ -307,6 +356,7 @@ crossref-mcp-server/
 │   │   ├── search-works.tool.test.ts
 │   │   ├── work-dates.test.ts
 │   │   ├── work-funders-licenses-links.test.ts
+│   │   ├── work-titles.test.ts
 │   │   └── works-cursor-walk.test.ts
 │   └── index.test.ts
 ├── .dockerignore
@@ -332,6 +382,7 @@ crossref-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 
