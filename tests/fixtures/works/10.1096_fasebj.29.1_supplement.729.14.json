@@ -1,0 +1,203 @@
+{
+  "status": "ok",
+  "message-type": "work",
+  "message-version": "1.0.0",
+  "message": {
+    "indexed": {
+      "date-parts": [[2025, 10, 29]],
+      "date-time": "2025-10-29T02:37:24Z",
+      "timestamp": 1761705444019,
+      "version": "build-2065373602"
+    },
+    "reference-count": 0,
+    "publisher": "Wiley",
+    "issue": "S1",
+    "license": [
+      {
+        "start": {
+          "date-parts": [[2015, 4, 1]],
+          "date-time": "2015-04-01T00:00:00Z",
+          "timestamp": 1427846400000
+        },
+        "content-version": "vor",
+        "delay-in-days": 0,
+        "URL": "http://onlinelibrary.wiley.com/termsAndConditions#vor"
+      }
+    ],
+    "content-domain": {
+      "domain": ["faseb.onlinelibrary.wiley.com"],
+      "crossmark-restriction": true
+    },
+    "short-container-title": ["The FASEB Journal"],
+    "published-print": {
+      "date-parts": [[2015, 4]]
+    },
+    "abstract": "<jats:sec>\n                    <jats:label/>\n                    <jats:p>\n                      Poor nutritional status is common in SCD but there are no strategies to improve nutrition. Vascular function is also impaired and may underlie SCD related complications. V‐FIT (NCT01718054) is a double blind, random order, cross over trial of a daily ready‐to‐use supplementary food (RUSF) (500 kcal, 1 RDA vits &amp; minerals, 1mg folate, Nutriset) and the same RUSF fortified with arginine &amp; citrulline (RUSFv, 0.2g/kg/d &amp; 0.1g/kg/d), designed to improve growth and vascular function. Here we report baseline amino acid profiles, nutritional status and their association in children enrolled in V‐FIT.\n                      <jats:boxed-text content-type=\"graphic\" position=\"anchor\">\n                        <jats:graphic xmlns:xlink=\"http://www.w3.org/1999/xlink\" mimetype=\"image/png\" position=\"anchor\" specific-use=\"enlarged-web-image\" xlink:href=\"graphic/fsb2fasebj291supplement72914-gra-0001-m.png\">\n                          <jats:alt-text>image</jats:alt-text>\n                        </jats:graphic>\n                      </jats:boxed-text>\n                    </jats:p>\n                  </jats:sec>\n                  <jats:sec>\n                    <jats:title>Methods</jats:title>\n                    <jats:p>\n                      Children (N=119) with SCD aged 8‐11.9 y (\n                      <jats:bold>Fig 1</jats:bold>\n                      ) were enrolled. Blood samples were collected, height, weight and whole body fat free mass (WBFFM) measured by impedance (Tanita BC418). Blood samples were processed within 2h and amino acids measured (Biochrom 30).\n                    </jats:p>\n                  </jats:sec>\n                  <jats:sec>\n                    <jats:title>Results</jats:title>\n                    <jats:p>\n                      Stunting (height for age Z score [HAZ] &lt;‐2) and wasting (BMI for age Z score [BMIZ] &lt;‐2) were common: 53% &amp; 37%. Mean HAZ = ‐2.09 (SD=1.01) &amp; BMIZ = ‐1.71 (SD=0.88). Amino acid concentrations (μmol/L) are shown in\n                      <jats:bold>Table 1</jats:bold>\n                      . Mean (+/‐ SD) Z‐scores compared to reference values are shown in\n                      <jats:bold>Fig 2</jats:bold>\n                      . Associations between amino acids and degree of stunting, wasting &amp; WBFFM by linear regression adjusted for age &amp; sex are shown in\n                      <jats:bold>Table 2</jats:bold>\n                      .\n                    </jats:p>\n                    <jats:p>\n                      <jats:table-wrap position=\"anchor\">\n                        <jats:table frame=\"hsides\">\n                          <jats:col/>\n                          <jats:col/>\n                          <jats:col/>\n                          <jats:tbody>\n                            <jats:tr>\n                              <jats:td>Amino acid</jats:td>\n                              <jats:td>Mean</jats:td>\n                              <jats:td>95% CI</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>tau</jats:td>\n                              <jats:td>64.0</jats:td>\n                              <jats:td>60.5 ‐ 67.5</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>thr</jats:td>\n                              <jats:td>111.7</jats:td>\n                              <jats:td>105.8 ‐ 117.6</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>ser</jats:td>\n                              <jats:td>117.9</jats:td>\n                              <jats:td>113.5 ‐ 122.3</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>glu</jats:td>\n                              <jats:td>31.0</jats:td>\n                              <jats:td>29.4 ‐ 32.6</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>gln</jats:td>\n                              <jats:td>590.3</jats:td>\n                              <jats:td>574.9 ‐ 605.7</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>pro</jats:td>\n                              <jats:td>182.9</jats:td>\n                              <jats:td>172.7 – 193.0</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>gly</jats:td>\n                              <jats:td>269.4</jats:td>\n                              <jats:td>258.7 ‐ 280.1</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>ala</jats:td>\n                              <jats:td>281.0</jats:td>\n                              <jats:td>265.5 ‐ 296.4</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>citr</jats:td>\n                              <jats:td>28.7</jats:td>\n                              <jats:td>23.4 ‐ 33.9</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>val</jats:td>\n                              <jats:td>146.3</jats:td>\n                              <jats:td>140.6 ‐ 152.1</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>cys</jats:td>\n                              <jats:td>44.0</jats:td>\n                              <jats:td>41.1 – 47.0</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>met</jats:td>\n                              <jats:td>26.0</jats:td>\n                              <jats:td>24.9 ‐ 27.0</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>ile</jats:td>\n                              <jats:td>44.8</jats:td>\n                              <jats:td>42.3 ‐ 47.1</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>leu</jats:td>\n                              <jats:td>87.3</jats:td>\n                              <jats:td>83.6 ‐ 90.9</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>tyr</jats:td>\n                              <jats:td>67.8</jats:td>\n                              <jats:td>65.1 ‐ 70.4</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>phe</jats:td>\n                              <jats:td>51.3</jats:td>\n                              <jats:td>49.4 ‐ 53.1</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>orn</jats:td>\n                              <jats:td>75.6</jats:td>\n                              <jats:td>65.8 ‐ 85.5</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>lys</jats:td>\n                              <jats:td>112.3</jats:td>\n                              <jats:td>105.9 ‐ 118.7</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>his</jats:td>\n                              <jats:td>41.1</jats:td>\n                              <jats:td>39.6 ‐ 42.5</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>arg</jats:td>\n                              <jats:td>85.4</jats:td>\n                              <jats:td>72.4 ‐ 98.5</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>adma</jats:td>\n                              <jats:td>0.84</jats:td>\n                              <jats:td>0.78 ‐ 0.89</jats:td>\n                            </jats:tr>\n                          </jats:tbody>\n                        </jats:table>\n                      </jats:table-wrap>\n                    </jats:p>\n                    <jats:p>\n                      <jats:boxed-text content-type=\"graphic\" position=\"anchor\">\n                        <jats:graphic xmlns:xlink=\"http://www.w3.org/1999/xlink\" mimetype=\"image/png\" position=\"anchor\" specific-use=\"enlarged-web-image\" xlink:href=\"graphic/fsb2fasebj291supplement72914-gra-0002-m.png\">\n                          <jats:alt-text>image</jats:alt-text>\n                        </jats:graphic>\n                      </jats:boxed-text>\n                    </jats:p>\n                    <jats:p>\n                      <jats:table-wrap position=\"anchor\">\n                        <jats:table frame=\"hsides\">\n                          <jats:col/>\n                          <jats:col/>\n                          <jats:col/>\n                          <jats:col/>\n                          <jats:tbody>\n                            <jats:tr>\n                              <jats:td>Amino Acid</jats:td>\n                              <jats:td>Stunting</jats:td>\n                              <jats:td>Wasting</jats:td>\n                              <jats:td>WBFFM</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>thr</jats:td>\n                              <jats:td>r=0.012 P&amp;lt;0.001</jats:td>\n                              <jats:td>‐</jats:td>\n                              <jats:td>r=0.030 P&amp;lt;0.001</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>ser</jats:td>\n                              <jats:td>r=0.012 P=0.001</jats:td>\n                              <jats:td>‐</jats:td>\n                              <jats:td>r=0.027 P=0.001</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>gly</jats:td>\n                              <jats:td>r=0.002 P=0.085</jats:td>\n                              <jats:td>r=0.003 P=0.025</jats:td>\n                              <jats:td>r=0.009 P=0.006</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>ala</jats:td>\n                              <jats:td>r=0.002 P=0.025</jats:td>\n                              <jats:td>‐</jats:td>\n                              <jats:td>r=0.004 P=0.043</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>cit</jats:td>\n                              <jats:td/>\n                              <jats:td/>\n                              <jats:td>r=0.066 P=0.062</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>cys</jats:td>\n                              <jats:td>‐</jats:td>\n                              <jats:td>r=0.012 P=0.05</jats:td>\n                              <jats:td>r=0.039 P=0.020</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>met</jats:td>\n                              <jats:td>r=0.028 P=0.007</jats:td>\n                              <jats:td>‐</jats:td>\n                              <jats:td>r=0.073 P=0.003</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>ile</jats:td>\n                              <jats:td>r=0.018 P=0.005</jats:td>\n                              <jats:td>‐</jats:td>\n                              <jats:td>r=0.054 P&amp;lt;0.001</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>leu</jats:td>\n                              <jats:td>r=0.008 P=0.065</jats:td>\n                              <jats:td>‐</jats:td>\n                              <jats:td>r=0.025 P=0.013</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>orn</jats:td>\n                              <jats:td>r=0.010 P=0.068</jats:td>\n                              <jats:td>‐</jats:td>\n                              <jats:td>r=0.024 P=0.068</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>lys</jats:td>\n                              <jats:td>r=0.011 P&amp;lt;0.001</jats:td>\n                              <jats:td>‐</jats:td>\n                              <jats:td>r=0.025 P&amp;lt;0.001</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>his</jats:td>\n                              <jats:td>r=0.028 P=0.002</jats:td>\n                              <jats:td>‐</jats:td>\n                              <jats:td>r=0.068 P=0.001</jats:td>\n                            </jats:tr>\n                            <jats:tr>\n                              <jats:td>arg</jats:td>\n                              <jats:td>r=0.012 P=0.028</jats:td>\n                              <jats:td>‐</jats:td>\n                              <jats:td>r=0.035 P=0.009</jats:td>\n                            </jats:tr>\n                          </jats:tbody>\n                        </jats:table>\n                      </jats:table-wrap>\n                    </jats:p>\n                  </jats:sec>\n                  <jats:sec>\n                    <jats:title>Conclusions</jats:title>\n                    <jats:p>Children with SCD display amino acid profiles significantly different from reference data. Concentrations of several amino acids are positively associated with improved nutritional status.</jats:p>\n                  </jats:sec>",
+    "DOI": "10.1096/fasebj.29.1_supplement.729.14",
+    "type": "journal-article",
+    "created": {
+      "date-parts": [[2021, 6, 21]],
+      "date-time": "2021-06-21T12:58:38Z",
+      "timestamp": 1624280318000
+    },
+    "update-policy": "https://doi.org/10.1002/crossmark_policy",
+    "source": "Crossref",
+    "is-referenced-by-count": 0,
+    "title": [
+      "Amino Acids in Tanzanian Children with Sickle Cell Disease: Baseline results of the Vascular Function Intervention Trial (V‐FIT)"
+    ],
+    "prefix": "10.1096",
+    "volume": "29",
+    "author": [
+      {
+        "given": "Alphonce",
+        "family": "Marealle",
+        "sequence": "first",
+        "affiliation": [
+          {
+            "name": "Muhimbili Wellcome Programme Muhimbili University of Health &amp; Allied Sciences Dar es Salaam United Republic of Tanzania"
+          }
+        ],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "Julie",
+        "family": "Makani",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "name": "Muhimbili Wellcome Programme Muhimbili University of Health &amp; Allied Sciences Dar es Salaam United Republic of Tanzania"
+          }
+        ],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "Fenella",
+        "family": "Kirkham",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "name": "Muhimbili Wellcome Programme Muhimbili University of Health &amp; Allied Sciences Dar es Salaam United Republic of Tanzania"
+          }
+        ],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "Andrew",
+        "family": "Prentice",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "name": "Epidemiology &amp; Population Health LSHTM London United Kingdom"
+          }
+        ],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "suffix": "Dr",
+        "given": "Sharon",
+        "family": "Cox",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "name": "Epidemiology &amp; Population Health LSHTM London United Kingdom"
+          },
+          {
+            "name": "School of Global Health Nagasaki Institute of Tropical Medicine Nagasaki Japan"
+          },
+          {
+            "name": "Muhimbili Wellcome Programme Muhimbili University of Health &amp; Allied Sciences Dar es Salaam United Republic of Tanzania"
+          }
+        ],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      }
+    ],
+    "member": "311",
+    "published-online": {
+      "date-parts": [[2015, 4]]
+    },
+    "container-title": ["The FASEB Journal"],
+    "original-title": [],
+    "language": "en",
+    "deposited": {
+      "date-parts": [[2025, 10, 28]],
+      "date-time": "2025-10-28T22:04:07Z",
+      "timestamp": 1761689047000
+    },
+    "score": 1,
+    "resource": {
+      "primary": {
+        "URL": "https://faseb.onlinelibrary.wiley.com/doi/10.1096/fasebj.29.1_supplement.729.14"
+      }
+    },
+    "subtitle": [],
+    "short-title": [],
+    "issued": {
+      "date-parts": [[2015, 4]]
+    },
+    "references-count": 0,
+    "journal-issue": {
+      "issue": "S1",
+      "published-print": {
+        "date-parts": [[2015, 4]]
+      }
+    },
+    "alternative-id": ["10.1096/fasebj.29.1_supplement.729.14"],
+    "URL": "https://doi.org/10.1096/fasebj.29.1_supplement.729.14",
+    "archive": ["Portico"],
+    "relation": {},
+    "ISSN": ["0892-6638", "1530-6860"],
+    "issn-type": [
+      {
+        "type": "print",
+        "value": "0892-6638"
+      },
+      {
+        "type": "electronic",
+        "value": "1530-6860"
+      }
+    ],
+    "subject": [],
+    "published": {
+      "date-parts": [[2015, 4]]
+    },
+    "assertion": [
+      {
+        "value": "2015-04-01",
+        "order": 3,
+        "name": "published",
+        "label": "Published",
+        "group": {
+          "name": "publication_history",
+          "label": "Publication History"
+        }
+      }
+    ],
+    "article-number": "729.14"
+  }
+}

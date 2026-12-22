@@ -1,0 +1,161 @@
+{
+  "status": "ok",
+  "message-type": "work",
+  "message-version": "1.0.0",
+  "message": {
+    "indexed": {
+      "date-parts": [[2025, 12, 13]],
+      "date-time": "2025-12-13T04:02:51Z",
+      "timestamp": 1765598571859,
+      "version": "3.48.0"
+    },
+    "reference-count": 0,
+    "publisher": "BMJ",
+    "issue": "Suppl 2",
+    "content-domain": {
+      "domain": [],
+      "crossmark-restriction": false
+    },
+    "short-container-title": ["Gut"],
+    "published-print": {
+      "date-parts": [[2012, 7]]
+    },
+    "abstract": "<jats:sec>\n                    <jats:title>Introduction</jats:title>\n                    <jats:p>\n                      A regional Small and Early Rectal Cancer (SERC) MDT was established in 2008 with input from Gastroenterology, TEMS service, pathologists, oncologists, cancer specialist nurses and surgeons. All patients with stage 1 rectal cancer are referred, ensuring cases suitable for local excision (LE) are managed by teams with appropriate expertise in line with NICE guidance and peer review measures for colorectal cancer.\n                      <jats:sup>1 2</jats:sup>\n                      We aimed to review the outcome of patients managed by the MDT focusing on adequacy of treatment according to histology, follow-up and classical surgery.\n                    </jats:p>\n                  </jats:sec>\n                  <jats:sec>\n                    <jats:title>Methods</jats:title>\n                    <jats:p>Observational study of the SERC MDT database.</jats:p>\n                  </jats:sec>\n                  <jats:sec>\n                    <jats:title>Results</jats:title>\n                    <jats:p>The SERC MDT processed 137 referrals (62 f: 75 m. Median age 77 (range 36–90)). There were 48 malignant cases. Of 74 local excision (LE) procedures, 24 were performed for malignancy (see Abstract PWE-071 table 1 below for outcomes). Classical surgery was advised for nine patients. The stoma averse or surgically high-risk patients were offered direct radiotherapy (n=16). There were 14 attempted LE's prior to MDT referral. All were malignant and only three were completely excised. Incompletely excised lesions were referred for classical surgery or radiotherapy.</jats:p>\n                    <jats:table-wrap id=\"tbl1\">\n                      <jats:label>Abstract PWE-071 Table 1</jats:label>\n                      <jats:caption>\n                        <jats:p>Outcomes following local excision for malignancies</jats:p>\n                      </jats:caption>\n                      <jats:table frame=\"hsides\" rules=\"groups\">\n                        <jats:thead>\n                          <jats:tr>\n                            <jats:td>LE for malignancy</jats:td>\n                            <jats:td colspan=\"2\">T1</jats:td>\n                            <jats:td colspan=\"2\">T2</jats:td>\n                          </jats:tr>\n                        </jats:thead>\n                        <jats:tbody>\n                          <jats:tr>\n                            <jats:td>24</jats:td>\n                            <jats:td colspan=\"2\">21</jats:td>\n                            <jats:td colspan=\"2\">3</jats:td>\n                          </jats:tr>\n                          <jats:tr>\n                            <jats:td rowspan=\"3\">Kikuchi grading</jats:td>\n                            <jats:td>SM1</jats:td>\n                            <jats:td align=\"char\" char=\".\">7</jats:td>\n                            <jats:td colspan=\"2\" rowspan=\"3\"/>\n                          </jats:tr>\n                          <jats:tr>\n                            <jats:td>SM2</jats:td>\n                            <jats:td align=\"char\" char=\".\">7</jats:td>\n                          </jats:tr>\n                          <jats:tr>\n                            <jats:td>SM3</jats:td>\n                            <jats:td align=\"char\" char=\".\">7</jats:td>\n                          </jats:tr>\n                          <jats:tr>\n                            <jats:td rowspan=\"2\">Resection margins</jats:td>\n                            <jats:td>R0</jats:td>\n                            <jats:td align=\"char\" char=\".\">11</jats:td>\n                            <jats:td>R0</jats:td>\n                            <jats:td>0</jats:td>\n                          </jats:tr>\n                          <jats:tr>\n                            <jats:td>R1</jats:td>\n                            <jats:td align=\"char\" char=\".\">9</jats:td>\n                            <jats:td>R1</jats:td>\n                            <jats:td>3</jats:td>\n                          </jats:tr>\n                        </jats:tbody>\n                      </jats:table>\n                    </jats:table-wrap>\n                  </jats:sec>\n                  <jats:sec>\n                    <jats:title>Conclusion</jats:title>\n                    <jats:p>This regional SERC MDT has demonstrated the successful implementation and functioning of the early rectal cancer MDT model. All small rectal lesions should be referred to MDT prior to attempt at LE, thus allowing for accurate staging and appropriate pre-operative planning. R0 resection rates need improvement.</jats:p>\n                  </jats:sec>\n                  <jats:sec>\n                    <jats:title>Competing interests</jats:title>\n                    <jats:p>None declared.</jats:p>\n                  </jats:sec>\n                  <jats:sec>\n                    <jats:title>References</jats:title>\n                    <jats:p content-type=\"references\">\n                      1.\n                      <jats:italic>Guidance on Cancer Services—Improving Outcomes in Colorectal Cancer: Manual Update</jats:italic>\n                      . NICE, 2001.\n                    </jats:p>\n                    <jats:p content-type=\"references\">\n                      2.\n                      <jats:italic>Case Study: Implementing Early Rectal Cancer MDTs in Secondary Care</jats:italic>\n                      . November 2011.\n                    </jats:p>\n                  </jats:sec>",
+    "DOI": "10.1136/gutjnl-2012-302514d.71",
+    "type": "journal-article",
+    "created": {
+      "date-parts": [[2012, 5, 28]],
+      "date-time": "2012-05-28T22:53:43Z",
+      "timestamp": 1338245623000
+    },
+    "page": "A326.1-A326",
+    "source": "Crossref",
+    "is-referenced-by-count": 0,
+    "title": [
+      "PWE-071 The management of small early rectal cancers—network MDT results: Abstract PWE-071 Table 1"
+    ],
+    "prefix": "10.1136",
+    "volume": "61",
+    "author": [
+      {
+        "given": "A R G",
+        "family": "Sheel",
+        "sequence": "first",
+        "affiliation": [],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "L",
+        "family": "Titu",
+        "sequence": "additional",
+        "affiliation": [],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "P",
+        "family": "Skaife",
+        "sequence": "additional",
+        "affiliation": [],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "P S",
+        "family": "Rooney",
+        "sequence": "additional",
+        "affiliation": [],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "S",
+        "family": "Myint",
+        "sequence": "additional",
+        "affiliation": [],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      }
+    ],
+    "member": "239",
+    "published-online": {
+      "date-parts": [[2012, 5, 28]]
+    },
+    "container-title": ["Gut"],
+    "original-title": [],
+    "language": "en",
+    "link": [
+      {
+        "URL": "https://syndication.highwire.org/content/doi/10.1136/gutjnl-2012-302514d.71",
+        "content-type": "unspecified",
+        "content-version": "vor",
+        "intended-application": "similarity-checking"
+      }
+    ],
+    "deposited": {
+      "date-parts": [[2025, 12, 13]],
+      "date-time": "2025-12-13T03:59:22Z",
+      "timestamp": 1765598362000
+    },
+    "score": 1,
+    "resource": {
+      "primary": {
+        "URL": "https://gut.bmj.com/lookup/doi/10.1136/gutjnl-2012-302514d.71"
+      }
+    },
+    "subtitle": [],
+    "short-title": [],
+    "issued": {
+      "date-parts": [[2012, 5, 28]]
+    },
+    "references-count": 0,
+    "journal-issue": {
+      "issue": "Suppl 2",
+      "published-online": {
+        "date-parts": [[2012, 5, 28]]
+      },
+      "published-print": {
+        "date-parts": [[2012, 7]]
+      }
+    },
+    "alternative-id": ["10.1136/gutjnl-2012-302514d.71"],
+    "URL": "https://doi.org/10.1136/gutjnl-2012-302514d.71",
+    "relation": {},
+    "ISSN": ["0017-5749", "1468-3288"],
+    "issn-type": [
+      {
+        "type": "print",
+        "value": "0017-5749"
+      },
+      {
+        "type": "electronic",
+        "value": "1468-3288"
+      }
+    ],
+    "subject": [],
+    "published": {
+      "date-parts": [[2012, 5, 28]]
+    }
+  }
+}

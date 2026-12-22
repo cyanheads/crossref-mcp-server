@@ -142,6 +142,30 @@ describe('normalizeMarkupText', () => {
    * separator behind — a space there splits a chemical formula. Every other tag is a word
    * boundary and still becomes a space.
    */
+  /**
+   * Isotopes and coupling constants are written before the symbol they qualify, so the space ahead of
+   * one belongs to the sentence (`10.2967/jnumed.110.077461`, `10.1002/mrc.4103`). Every other
+   * numeric script continues the word before it, whatever space the deposit's indentation left.
+   */
+  it.each([
+    ['SUV in <sup>18</sup>F-FDG PET', 'SUV in ^{18}F-FDG PET'],
+    ['SUV in &lt;sup&gt;18&lt;/sup&gt;F-FDG PET', 'SUV in ^{18}F-FDG PET'],
+    ['Stereospecific <sup>5</sup><i>J</i><sub>HF</sub>', 'Stereospecific ^5 JHF'],
+    ['of <i>the</i>\n  <sup>1</sup><scp>H</scp> shifts', 'of the ^1 H shifts'],
+    ['&alpha; <sup>1</sup>H NMR', 'α ^1H NMR'],
+    ['<sup>1</sup>H, <sup>13</sup>C and <sup>15</sup>N', '^1H, ^{13}C and ^{15}N'],
+    // A reference marker belongs to the clause before it (`10.1136/gutjnl-2012-302514b.173`).
+    ['Trials (RCTs). <sup>1</sup> Whether these', 'Trials (RCTs).^1 Whether these'],
+    ['10 <sup>16</sup>cm', '10^{16}cm'],
+    ['free Ca\n  <sup>2+</sup>\n  ions', 'free Ca^{2+} ions'],
+    ['free Ca <sup>2+</sup>ions', 'free Ca^{2+}ions'],
+    ['&chi; <sup>2</sup> test in 5 cm\n  <sup>2</sup>\n  fields', 'χ^2 test in 5 cm^2 fields'],
+    ['SO<sub>4</sub>\n  <sup>2-</sup>\n  ions', 'SO4^{2-} ions'],
+    ['x <sup>2</sup><sub>i</sub>', 'x^2i'],
+  ])('keeps the space before a script written ahead of its symbol: %j', (raw, expected) => {
+    expect(normalizeMarkupText(raw)).toBe(expected);
+  });
+
   it('joins subscripts and superscripts tight while other tags stay word boundaries', () => {
     expect(normalizeMarkupText('CO<sub>2</sub> uptake in <i>E. coli</i> &amp; yeast')).toBe(
       'CO2 uptake in E. coli & yeast',
@@ -547,7 +571,171 @@ describe('normalizeAbstract', () => {
     expect(normalizeAbstract(raw)).toBe(expected);
   });
 
-  /** The validator's captured abstracts, as deposited. */
+  /**
+   * A table is written on the abstract's one line: `||` opens each row that holds text and closes
+   * the table, `|` separates cells, and an empty cell before a later value keeps its place, so a
+   * value can be counted back to its column. The marks are the only thing added.
+   */
+  describe('tables', () => {
+    const cases: Array<[raw: string, expected: string | undefined]> = [
+      [
+        '<table><tr><td>a</td><td>b</td></tr><tr><td>c</td><td>d</td></tr></table>',
+        '|| a | b || c | d ||',
+      ],
+      // The wrapper's label, caption, and foot stay outside the marks.
+      [
+        '<jats:table-wrap><jats:label>Table 1</jats:label><jats:caption><jats:p>Results</jats:p></jats:caption><jats:table frame="hsides"><jats:colgroup><jats:col align="left"/></jats:colgroup><jats:thead><jats:tr><jats:th/><jats:th>Control</jats:th></jats:tr></jats:thead><jats:tbody><jats:tr><jats:td>Torsion</jats:td><jats:td>6.3</jats:td></jats:tr></jats:tbody></jats:table><jats:table-wrap-foot><jats:fn><jats:p>* p &lt;0.05.</jats:p></jats:fn></jats:table-wrap-foot></jats:table-wrap>',
+        'Table 1 Results || | Control || Torsion | 6.3 || * p <0.05.',
+      ],
+      ['<p>x</p><table><tr><td>a</td></tr></table><p>y</p>', 'x || a || y'],
+      // An empty cell keeps its place however it is deposited, and adds nothing at a row's end.
+      [
+        '<table><tr><td/><td></td><td>&#160;</td><td> <p/> </td><td>a</td><td/><td>b</td><td/><td/></tr></table>',
+        '|| | | | | a | | b ||',
+      ],
+      // A row, or a table, holding no text adds nothing.
+      [
+        '<table><tr><td/><td/></tr><tr><td>a</td></tr><tr/><tr></tr><tr><td> </td></tr></table>',
+        '|| a ||',
+      ],
+      ['<p>x</p><table><tr><td/><td> </td></tr></table><p>y</p>', 'x y'],
+      ['<p>x</p><table/><p>y</p>', 'x y'],
+      ['<table><tr><td/></tr></table>', undefined],
+      // Positions a colspan covers are empty cells after its text.
+      [
+        '<table><tr><td>LE</td><td colspan="2">T1</td><td>T2</td></tr><tr><td>24</td><td>21</td><td/><td>3</td></tr></table>',
+        '|| LE | T1 | | T2 || 24 | 21 | | 3 ||',
+      ],
+      // Positions a rowspan covers are empty cells in the rows below, past the first of them.
+      [
+        '<table><tr><td rowspan="3">K</td><td>1</td></tr><tr><td>2</td></tr><tr><td>3</td></tr><tr><td>L</td><td>4</td></tr></table>',
+        '|| K | 1 || | 2 || | 3 || L | 4 ||',
+      ],
+      // Both on one cell, and a cell that starts past two covered runs.
+      [
+        '<table><tr><td rowspan="2" colspan="2">a</td><td>b</td><td rowspan="2">c</td><td>d</td></tr><tr><td>e</td><td>f</td></tr></table>',
+        '|| a | | b | c | d || | | e | | f ||',
+      ],
+      // A span counts the rows it covers, an empty one included.
+      [
+        '<table><tr><td rowspan="3">a</td><td>b</td></tr><tr/><tr><td>c</td></tr><tr><td>d</td></tr></table>',
+        '|| a | b || | c || d ||',
+      ],
+      // A span ends with the head, body, or foot it is in.
+      [
+        '<table><thead><tr><th rowspan="2">h</th><th>i</th></tr></thead><tbody><tr><td>a</td><td>b</td></tr></tbody></table>',
+        '|| h | i || a | b ||',
+      ],
+      // A span is read off the tag in any letter case and quoting; one that is no count is 1.
+      [
+        '<table><tr><td COLSPAN=\'2\'>a</td><td colspan=2>b</td><td colspan = "2">c</td><td>d</td></tr></table>',
+        '|| a | | b | | c | | d ||',
+      ],
+      [
+        '<table><tr><td colspan="0">a</td><td colspan="">b</td><td colspan="x">c</td><td data-colspan="4">d</td><td>e</td></tr></table>',
+        '|| a | b | c | d | e ||',
+      ],
+      // A table nested in a cell is that cell's text, at any depth.
+      [
+        '<table><tr><td>a<table><tr><td>b</td><td>c</td></tr></table></td><td>d</td></tr></table>',
+        '|| a b c | d ||',
+      ],
+      [
+        '<table><tr><td>a<table><tr><td>b<table><tr><td>c</td><td>d</td></tr><tr><td>e</td></tr></table></td></tr></table></td><td>f</td></tr><tr><td>g</td></tr></table>',
+        '|| a b c d e | f || g ||',
+      ],
+      // Two tables in a row close and open apart.
+      [
+        '<table><tr><td>a</td></tr></table><table><tr><td/><td>b</td></tr></table>',
+        '|| a || || | b ||',
+      ],
+      // Text in a cell reads as it does anywhere else.
+      [
+        '<table><tr><td>r=0.012 P&amp;lt;0.001</td><td>10<sup>16</sup></td><td><i>E.</i> coli<break/>K12</td></tr></table>',
+        '|| r=0.012 P<0.001 | 10^{16} | E. coli K12 ||',
+      ],
+      // Text in a table and outside its rows is outside the marks; in a row, it joins a cell.
+      ['<table><caption>Table 1</caption><tr><td>a</td></tr></table>', 'Table 1 || a ||'],
+      ['<table><tr>x<td>a</td>y<td>b</td></tr></table>', '|| x a y | b ||'],
+      // A table, row, or cell the deposit never closes ends with the text it holds.
+      ['<table><tr><td>a<td>b<tr><td>c', '|| a | b || c ||'],
+      // A closer with no opener is text, as everywhere on this surface.
+      ['<p>a</p></td><p>b</p>', 'a </td> b'],
+      // A cell with no table around it is a block boundary, as before.
+      ['<tr><td>a</td><td>b</td></tr>', 'a b'],
+      // A table escaped into the text is HTML, read by the escaped-markup rule alone.
+      [
+        '&lt;table&gt;&lt;tr&gt;&lt;td&gt;a&lt;/td&gt;&lt;td&gt;b&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;',
+        'a b',
+      ],
+    ];
+
+    it.each(cases)('reads %j as %j', (raw, expected) => {
+      expect(normalizeAbstract(raw)).toBe(expected);
+    });
+
+    /** Taking the marks out leaves what the JATS pass, which adds none, reads. */
+    it.each(cases)('adds only marks to %j', (raw) => {
+      expect(withoutMarks(normalizeAbstract(raw) ?? '')).toBe(normalizeMarkupText(raw));
+    });
+
+    /** Headings and list items keep their own rules, and their marks stay beside their text. */
+    it.each([
+      [
+        '<sec><title>Results</title><table><tr><th>A</th><th>B</th></tr><tr><td>1</td></tr></table></sec><p>end</p>',
+        'Results: || A | B || 1 || end',
+      ],
+      [
+        '<table-wrap><caption><title>Doses</title><p>By arm</p></caption><table><tr><td>a</td></tr></table></table-wrap>',
+        'Doses: By arm || a ||',
+      ],
+      // A heading over a table with no text heads what follows it.
+      ['<title>Results</title><table><tr><td/></tr></table><p>x</p>', 'Results: x'],
+      ['<sec><title>Results</title><table><tr><td/></tr></table></sec><p>x</p>', 'x'],
+      // A heading inside a cell is that cell's, though the text it heads is in a later one.
+      ['<table><tr><td><title>H</title>a</td><td>b</td></tr></table>', '|| H: a | b ||'],
+      ['<table><tr><td/><td><title>H</title></td><td/><td>b</td></tr></table>', '|| | H: | | b ||'],
+      ['<table><tr><td><title>H</title></td></tr></table><p>x</p>', '|| H: || x'],
+      // The items of one list in a cell are joined as they are outside one.
+      [
+        '<table><tr><td><list><list-item>a</list-item><list-item>b</list-item></list></td><td>c</td></tr></table>',
+        '|| a; b | c ||',
+      ],
+      // An item that ends on a table owes its delimiter to the table's last text, not to a mark.
+      [
+        '<list><list-item>a<table><tr><td>x</td><td>y</td></tr></table></list-item><list-item>b</list-item></list>',
+        'a || x | y; || b',
+      ],
+      // Items of one list held in two cells are still one list's.
+      [
+        '<list><table><tr><td><list-item>a</list-item></td><td><list-item>b</list-item></td></tr></table></list>',
+        '|| a; | b ||',
+      ],
+    ])('keeps headings and list items: %j as %j', (raw, expected) => {
+      expect(normalizeAbstract(raw)).toBe(expected);
+    });
+
+    /** Spans hold at most 100 columns of a row open; a row's own cells are never dropped. */
+    it('bounds the columns spans hold open, and keeps every deposited cell', () => {
+      const wide = normalizeAbstract(
+        '<table><tr><td colspan="999999999">a</td><td>b</td><td>c</td></tr></table>',
+      );
+      expect(wide).toBe(`|| a${' |'.repeat(100)} b | c ||`);
+
+      const tall = normalizeAbstract(
+        '<table><tr><td colspan="999" rowspan="999999999">a</td></tr><tr><td>b</td></tr><tr><td>c</td></tr></table>',
+      );
+      expect(tall).toBe(`|| a ||${' |'.repeat(100)} b ||${' |'.repeat(100)} c ||`);
+
+      const cells = Array.from({ length: 150 }, (_, i) => `c${i}`);
+      const many = normalizeAbstract(
+        `<table><tr>${cells.map((cell) => `<td>${cell}</td>`).join('')}</tr></table>`,
+      );
+      expect(many).toBe(`|| ${cells.join(' | ')} ||`);
+    });
+  });
+
+  /** Captured abstracts, as deposited. */
   describe('on captured deposits', () => {
     function depositedAbstract(name: string): string {
       const file = new URL(`../../fixtures/works/${name}.json`, import.meta.url);
@@ -603,6 +791,47 @@ describe('normalizeAbstract', () => {
       const abstract = normalizeAbstract(depositedAbstract(name)) ?? '';
       expect(abstract.slice(-tail.length)).toBe(tail);
       expect(abstract).not.toContain(dropped);
+    });
+
+    it('keeps the columns of a table whose header opens on an empty cell', () => {
+      const abstract = normalizeAbstract(depositedAbstract('10.1136_gut.2010.223362.28')) ?? '';
+      expect(abstract).toContain(
+        'Abstract P02 Table 1 Results || | Control | PBC non-fatigued | PBC fatigued || Torsion to endocardial strain ratio | 0.46±0.14 | 0.44±0.12 | 0.70±0.13* || Peak torsion | 6.3±1.9 | 5.6±1.4 | 7.9±1.4* || Peak endocardial circumferential strain | 18.9±1.6 | 19.0±2.0 | 16.5±2.4* || * p <0.05 by ANOVA.',
+      );
+    });
+
+    it('keeps values under their header past column and row spans', () => {
+      const abstract = normalizeAbstract(depositedAbstract('10.1136_gutjnl-2012-302514d.71')) ?? '';
+      expect(abstract).toContain(
+        '|| LE for malignancy | T1 | | T2 || 24 | 21 | | 3 || Kikuchi grading | SM1 | 7 || | SM2 | 7 || | SM3 | 7 || Resection margins | R0 | 11 | R0 | 0 || | R1 | 9 | R1 | 3 ||',
+      );
+    });
+
+    it('reads two tables deposited inside paragraphs, with references escaped into their cells', () => {
+      const abstract =
+        normalizeAbstract(depositedAbstract('10.1096_fasebj.29.1_supplement.729.14')) ?? '';
+      expect(abstract).toContain(
+        ' are shown in Table 2 . || Amino acid | Mean | 95% CI || tau | 64.0 | 60.5 ‐ 67.5 || thr | 111.7 | 105.8 ‐ 117.6 ||',
+      );
+      expect(abstract).toContain(
+        ' || adma | 0.84 | 0.78 ‐ 0.89 || image || Amino Acid | Stunting | Wasting | WBFFM || thr | r=0.012 P<0.001 | ‐ | r=0.030 P<0.001 ||',
+      );
+      expect(abstract).toContain(' || cit | | | r=0.066 P=0.062 || cys | ‐ | r=0.012 P=0.05 |');
+      expect(abstract).toContain(
+        ' || arg | r=0.012 P=0.028 | ‐ | r=0.035 P=0.009 || Conclusions: ',
+      );
+    });
+
+    /** Every other pass, and the abstract with its marks taken out, reads as it did. */
+    it.each([
+      '10.1136_gut.2010.223362.28',
+      '10.1136_gutjnl-2012-302514d.71',
+      '10.1096_fasebj.29.1_supplement.729.14',
+    ])('writes no mark for %s outside the abstract', (name) => {
+      const raw = depositedAbstract(name);
+      expect(normalizeAbstract(raw)).toContain(' || ');
+      expect(normalizeMarkupText(raw)).not.toContain('|');
+      expect(normalizeReferenceText(raw)).not.toContain('|');
     });
 
     /** The other passes read the same deposits exactly as they did. */
@@ -687,7 +916,72 @@ describe('normalizeAbstract', () => {
       0,
     );
   });
+
+  /** The grid's bookkeeping, and the marks a row can write for positions a span covers. */
+  describe('on adversarial tables', () => {
+    const shapes: Array<[string, (size: number) => string]> = [
+      ['one wide row', (size) => `<table><tr>${repeatWhole('<td>a</td>', size - 11)}`],
+      [
+        'one row of empty cells before its text',
+        (size) => `<table><tr>${repeatWhole('<td/>', size - 16)}<td>a`,
+      ],
+      ['many short rows', (size) => `<table>${repeatWhole('<tr><td>a</td></tr>', size - 7)}`],
+      [
+        'many rows of large spans',
+        (size) =>
+          `<table>${repeatWhole('<tr><td colspan="100" rowspan="100">a</td><td>b</td></tr>', size - 7)}`,
+      ],
+      [
+        'short rows under spans that cover every column',
+        (size) =>
+          `<table><tr><td colspan="99999" rowspan="99999">a</td></tr>${repeatWhole('<tr><td>a</td></tr>', size - 59)}`,
+      ],
+      ['cell openers that never close', (size) => `<table><tr>${repeatTo('<td>a', size - 11)}`],
+      ['table openers that never close', (size) => repeatTo('<jats:table>a', size)],
+      ['nested tables', (size) => nestTo('<table><tr><td>', 'x', '</td></tr></table>', size)],
+      [
+        'many small tables',
+        (size) => repeatWhole('<table><tr><td>a</td><td>b</td></tr></table>', size),
+      ],
+      [
+        'headings waiting in empty cells',
+        (size) => `<table><tr>${repeatWhole('<td><title>H</title></td>', size - 11)}`,
+      ],
+      [
+        'one long cell ending in a break',
+        (size) => `<table><tr><td>${repeatTo('§1 x', size - 17)}\ny`,
+      ],
+      [
+        'cells across breaks',
+        (size) => `<table>${repeatTo('<tr>\r\n<td>\r\n a\r\n</td>\r\n</tr>\r\n', size - 7)}`,
+      ],
+      [
+        'one long span attribute',
+        (size) => `<table><tr><td colspan="${repeatTo('9', size - 33)}">a</td>`,
+      ],
+      [
+        'one long run of spaces in a cell tag',
+        (size) => `<table><tr><td colspan${repeatTo(' ', size - 36)}="2">a</td>`,
+      ],
+    ];
+
+    it.each(shapes)(
+      'stays linear on %s',
+      (_name, make) => {
+        expectLinearScaling(make, normalizeAbstract);
+      },
+      0,
+    );
+  });
 });
+
+/** An abstract with the marks its tables were written with taken out. */
+function withoutMarks(abstract: string): string {
+  return abstract
+    .split(' ')
+    .filter((token) => token !== '|' && token !== '||')
+    .join(' ');
+}
 
 /** Both JATS-surface entry points, which have to agree on a field with no heading. */
 function jats(raw: string): [string, string | undefined] {

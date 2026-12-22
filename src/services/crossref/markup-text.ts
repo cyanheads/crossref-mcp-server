@@ -1,8 +1,8 @@
 /**
  * @fileoverview The text normalization every tool projects free-text values through —
  * `normalizeText` for the baseline pass, `normalizeMarkupText` for the JATS-deposited fields
- * (with `normalizeAbstract` keeping an abstract's section headings and list items apart from the
- * text around them),
+ * (with `normalizeAbstract` keeping an abstract's section headings, list items, and table cells
+ * apart from the text around them — see `abstract-outline`),
  * and `normalizeReferenceText` for the deposited citation strings. The two markup passes are
  * one rule over one implementation (`stripMarkup`): a bracket is removed only when it is
  * recognizable as markup, by its shape, by sitting inside a markup region, or by its element
@@ -27,6 +27,7 @@
  * @module services/crossref/markup-text
  */
 
+import { type OutlineMark, outlineRecorder, readOutline } from './abstract-outline.js';
 import { decodeHtmlEntities, lowerEscapedReferences } from './html-entities.js';
 import { type LinkText, linkTextReader } from './link-text.js';
 import { mathmlText } from './mathml.js';
@@ -46,7 +47,7 @@ export function collapseWhitespace(raw: string): string {
  *
  * This is the baseline every free-text value this server projects from a Crossref record
  * passes through — work and journal titles, publisher and funder and member names,
- * affiliations, subjects, reference text. Identifiers and machine-format values (DOIs, URIs,
+ * affiliations, reference text. Identifiers and machine-format values (DOIs, URIs,
  * ISSNs, prefixes, dates, work types, coverage categories) are projected byte-exact and never
  * come through here.
  *
@@ -545,18 +546,44 @@ const DIGIT = /[0-9]/;
  * sit behind tags that join tight — `χ<sup>2</sup><sub>7</sub>` is `χ^{2}7` — or be written as a
  * reference (`&#53;`), and is not one when it is the next script's own
  * (`x<sup>1</sup><sup>2</sup>` stays `x^1^2`).
+ *
+ * A script continues the word before it, so whitespace deposited between them goes: publishers
+ * indent `Ca <sup>2+</sup>` and `10 <sup>16</sup>` onto lines of their own. An unsigned number
+ * directly before a letter qualifies what follows it instead (`in <sup>18</sup>F-FDG`, `the
+ * <sup>3</sup><i>J</i> coupling`), so that space is the sentence's and stays, unless a digit stands
+ * before it.
  */
 function readNumericSuperscripts(text: string, escaped: boolean): string {
   if (!text.includes('<') && !(escaped && text.includes('&lt;'))) return text;
-  type Script = { start: number; end: number; from: number; to: number; digitAt?: number };
-  const openers = new Map<string, Array<{ start: number; content: number; invalid: number }>>();
+  type Script = {
+    start: number;
+    end: number;
+    from: number;
+    to: number;
+    /** The last character of the text before the script that is not whitespace. */
+    after: string;
+    beforeLetter?: boolean;
+    digitAt?: number;
+  };
+  type Opener = { start: number; content: number; invalid: number; after: string };
+  const openers = new Map<string, Opener[]>();
   const edits: Script[] = [];
   const parts: string[] = [];
   let length = 0;
   let invalid = 0;
   let previous = 0;
+  let lastCharacter = '';
   /** The script whose next character is still unread: only tags that join tight follow it so far. */
   let unread: Script | undefined;
+  /** The same for the symbol a script qualifies, which only inline tags can stand before. */
+  let unqualified: Script | undefined;
+  const readNext = (plain: string, at: number) => {
+    if (!plain) return;
+    if (unread && DIGIT.test(plain.charAt(0))) unread.digitAt = at;
+    if (unqualified) unqualified.beforeLetter = /^\p{L}/u.test(plain);
+    unread = undefined;
+    unqualified = undefined;
+  };
   for (const match of text.matchAll(escaped ? ANY_TAG : TAG)) {
     const [tag] = match;
     const { close, escaped: isEscaped, name, selfClose } = tagOf(match.slice(1)) as Tag;
@@ -565,24 +592,28 @@ function readNumericSuperscripts(text: string, escaped: boolean): string {
     parts.push(plain);
     length += plain.length;
     if (/[^0-9+.−-]/.test(plain)) invalid++;
-    if (unread && plain) {
-      if (DIGIT.test(plain.charAt(0))) unread.digitAt = previous;
-      unread = undefined;
-    }
+    readNext(plain, previous);
+    lastCharacter = plain.trimEnd().at(-1) ?? lastCharacter;
     if (!TIGHT_ELEMENTS.includes(name)) unread = undefined;
+    if (!INLINE_ELEMENTS.includes(name)) unqualified = undefined;
     if (name === 'sup' || name === 'superscript') {
       const key = isEscaped ? `&${name}` : name;
       const stack = openers.get(key) ?? [];
       if (close) {
         const opener = stack.pop();
         if (opener && opener.invalid === invalid && length > opener.content) {
-          let start = opener.start;
-          while (start > 0 && /\s/.test(text.charAt(start - 1))) start--;
-          unread = { start, end: offset + tag.length, from: opener.content, to: length };
+          const { start, content: from, after } = opener;
+          unread = { start, end: offset + tag.length, from, to: length, after };
+          unqualified = unread;
           edits.push(unread);
         }
       } else if (!selfClose) {
-        stack.push({ start: offset, content: length, invalid: invalid + 1 });
+        stack.push({
+          start: offset,
+          content: length,
+          invalid: invalid + 1,
+          after: lastCharacter,
+        });
         openers.set(key, stack);
       }
       invalid++;
@@ -592,9 +623,7 @@ function readNumericSuperscripts(text: string, escaped: boolean): string {
     previous = offset + tag.length;
   }
   if (!edits.length) return text;
-  if (unread && DIGIT.test(decodeHtmlEntities(text.slice(previous)).charAt(0))) {
-    unread.digitAt = previous;
-  }
+  readNext(decodeHtmlEntities(text.slice(previous)), previous);
   const content = parts.join('');
   const output: string[] = [];
   previous = 0;
@@ -602,8 +631,10 @@ function readNumericSuperscripts(text: string, escaped: boolean): string {
     const value = content.slice(edit.from, edit.to);
     const next = edits[index + 1];
     const digitFollows = edit.digitAt !== undefined && !(next && next.start <= edit.digitAt);
+    const ahead = edit.beforeLetter && /^[0-9]+$/.test(value) && !DIGIT.test(edit.after);
+    const before = text.slice(previous, edit.start);
     output.push(
-      text.slice(previous, edit.start),
+      ahead ? before : before.trimEnd(),
       value.length === 1 && !digitFollows ? `^${value}` : `^{${value}}`,
     );
     previous = edit.end;
@@ -611,18 +642,6 @@ function readNumericSuperscripts(text: string, escaped: boolean): string {
   output.push(text.slice(previous));
   return output.join('');
 }
-
-/**
- * Where a structured abstract's structure sits in the text the strip pass returns, as offsets
- * into that text: each outermost heading's content, each section's end, and each list item's
- * two ends. Sections, lists, and items carry ids from one counter, so a later-opened one always
- * has the larger id, and a heading names the innermost section open where it starts (-1 at the
- * root), an item the innermost list (-1 outside any list).
- */
-type OutlineMark =
-  | { kind: 'title'; start: number; end: number; section: number }
-  | { kind: 'section-end'; at: number; section: number }
-  | { kind: 'item-start' | 'item-end'; at: number; item: number; list: number };
 
 /**
  * Decide which of a field's escaped tags are markup, and respell every other `&lt;` in the field
@@ -730,11 +749,8 @@ function separatorFor(
  * closing tag follows the opener on the same bookkeeping as every other element. A self-closing
  * link wraps no text at all, so nothing there can carry the address.
  *
- * Given `outline`, the pass also records, in document order, where the structure it removed sits
- * in what it returns — see `OutlineMark`. A `title` nested in another belongs to the outer one's
- * content, and one the deposit never closes keeps an `end` of -1. Each closing tag is paired with
- * the opener the strip itself paired it with, the last unclosed one of its name, so the outline
- * never disagrees with which tags came out. The offsets are counted as the tags are replaced, so
+ * Given `outline`, the pass also appends to it, in document order, where the structure it removed
+ * sits in what it returns — see `OutlineMark`. The offsets are counted as the tags are replaced, so
  * finding them costs nothing beyond the pass.
  *
  * Where the surface reads escaped markup and the field holds some, every escaped tag left after
@@ -842,58 +858,13 @@ function stripTags(text: string, surface: Surface, outline?: OutlineMark[]): str
   if (!outline) return text.replace(pattern, (match: string, ...rest) => replace(match, rest).out);
   // How much longer the output is than the input, up to the tag being replaced.
   let shift = 0;
-  let ids = 0;
-  let titleDepth = 0;
-  // Replaced at every outermost opener, before the closer that ends it can be reached.
-  let heading: Extract<OutlineMark, { kind: 'title' }> = {
-    kind: 'title',
-    start: 0,
-    end: -1,
-    section: -1,
-  };
-  const sections: number[] = [];
-  const lists: number[] = [];
-  const items: Array<{ item: number; list: number }> = [];
-  /** Record a removed opener or closer of one of the outlined elements, `at` its offset. */
-  const record = (close: boolean, name: string, at: number, replaced: number): void => {
-    switch (name) {
-      case 'title':
-        if (!close && titleDepth++ === 0) {
-          heading = {
-            kind: 'title',
-            start: at + replaced,
-            end: -1,
-            section: sections.at(-1) ?? -1,
-          };
-          outline.push(heading);
-        } else if (close && --titleDepth === 0) {
-          heading.end = at;
-        }
-        break;
-      case 'sec':
-        if (close) outline.push({ kind: 'section-end', at, section: sections.pop() as number });
-        else sections.push(ids++);
-        break;
-      case 'list':
-        if (close) lists.pop();
-        else lists.push(ids++);
-        break;
-      case 'list-item':
-        if (close) {
-          outline.push({ kind: 'item-end', at, ...(items.pop() as (typeof items)[number]) });
-        } else {
-          const opened = { item: ids++, list: lists.at(-1) ?? -1 };
-          items.push(opened);
-          outline.push({ kind: 'item-start', at, ...opened });
-        }
-        break;
-    }
-  };
+  const record = outlineRecorder(outline);
   return text.replace(pattern, (match: string, ...rest) => {
     const { out, tag, offset } = replace(match, rest);
     // A tag returned whole was not removed; a closer is removed only beside its opener.
-    if (tag && !tag.escaped && out !== match && !tag.selfClose) {
-      record(tag.close, tag.name, offset + shift, out.length);
+    if (tag && !tag.escaped && out !== match) {
+      const { close, name, selfClose } = tag;
+      record({ at: offset + shift, close, name, replaced: out.length, selfClose, source: match });
     }
     shift += out.length - match.length;
     return out;
@@ -1006,13 +977,10 @@ export function normalizeMarkupText(raw: string): string {
   return normalizeText(stripJats(raw));
 }
 
-/** The marks that already separate a list item from the one after it. */
-const ITEM_END = /[.,;:?!]/;
-
 /**
  * Normalize an abstract: the pass `normalizeMarkupText` applies, plus what a structured
- * abstract's headings and lists need to read apart from the text around them. `undefined` when
- * no text is left, so an abstract with none reads like one never deposited.
+ * abstract's headings, lists, and tables need to read apart from the text around them. `undefined`
+ * when no text is left, so an abstract with none reads like one never deposited.
  *
  * A JATS deposit marks each heading as a `title`, which the JATS pass removes as a block boundary
  * like any other structure, so the heading runs straight into the first sentence of its section —
@@ -1031,83 +999,19 @@ const ITEM_END = /[.,;:?!]/;
  * character only, as a heading's is read. An item with no text separates nothing, text between
  * two items is not an item, and a list's end stays a plain block boundary, like a paragraph's.
  *
- * The structure is located by the strip pass itself, and each piece of text between two marks is
- * normalized on its own. Every outlined tag is a block boundary and no character reference spans
- * a tag, so the pieces joined by a space read exactly as the whole would: nothing changes but the
- * headings and the item delimiters, and nothing is decoded twice. A heading is held until text
- * reaches its section or the section ends, so each is decided once, in one walk of the marks.
+ * A table's cells are likewise left a bare space apart, and an empty one leaves nothing, so a value
+ * cannot be matched to its column. Here `||` opens each row and closes the table, and `|` separates
+ * cells, with a space around every mark. An empty cell keeps its place, as does every position a
+ * `colspan` or `rowspan` covers, up to 100 columns a row; at a row's end empty cells add nothing,
+ * and neither does a row or table with no text. A table nested in a cell is that cell's text, and
+ * the text of a cell reads as it would outside one.
+ *
+ * The structure is located by the strip pass itself and read in one walk — see `readOutline`.
  */
 export function normalizeAbstract(raw: string): string | undefined {
   const outline: OutlineMark[] = [];
   const stripped = stripTags(readRegions(raw), JATS_SURFACE, outline);
-  const parts: string[] = [];
-  /** Headings still waiting for text in their section, the innermost section's last. */
-  const pending: Array<{ heading: string; section: number }> = [];
-  /** Per open item, how many text pieces had been kept when it started. */
-  const itemStart = new Map<number, number>();
-  /** Per list, the value of `recorded` when its last item that carried text ended. */
-  const itemEnd = new Map<number, number>();
-  /** The item that owes its list's delimiter before its first text, if one does. */
-  let owed: number | undefined;
-  /** Text pieces kept and headings recorded so far: nothing came between two equal readings. */
-  let recorded = 0;
-  let texts = 0;
-  let cursor = 0;
-
-  /** Keep the text up to `end`, and decide everything waiting on whether there is any. */
-  const flush = (end: number): void => {
-    if (end <= cursor) return;
-    const text = normalizeText(stripped.slice(cursor, end));
-    cursor = end;
-    if (text === '') return;
-    if (owed !== undefined) {
-      const last = parts.length - 1;
-      const earlier = parts[last] as string;
-      if (!ITEM_END.test(earlier.charAt(earlier.length - 1))) parts[last] = `${earlier};`;
-      owed = undefined;
-    }
-    for (const { heading } of pending) {
-      if (parts.length === 0 && /^abstract$/i.test(heading)) continue;
-      parts.push(/[.:?!]$/.test(heading) ? heading : `${heading}:`);
-    }
-    pending.length = 0;
-    parts.push(text);
-    recorded++;
-    texts++;
-  };
-
-  for (const mark of outline) {
-    switch (mark.kind) {
-      case 'title': {
-        if (mark.end < 0) break;
-        flush(mark.start);
-        const heading = normalizeText(stripped.slice(mark.start, mark.end));
-        cursor = mark.end;
-        if (heading === '') break;
-        pending.push({ heading, section: mark.section });
-        recorded++;
-        break;
-      }
-      case 'section-end':
-        flush(mark.at);
-        // A section opened after this one, still waiting here, is nested inside it.
-        while ((pending.at(-1)?.section ?? -1) >= mark.section) pending.pop();
-        break;
-      case 'item-start':
-        flush(mark.at);
-        itemStart.set(mark.item, texts);
-        if (itemEnd.get(mark.list) === recorded) owed = mark.item;
-        break;
-      case 'item-end':
-        flush(mark.at);
-        if (texts > (itemStart.get(mark.item) as number)) itemEnd.set(mark.list, recorded);
-        itemStart.delete(mark.item);
-        if (owed === mark.item) owed = undefined;
-        break;
-    }
-  }
-  flush(stripped.length);
-  return parts.length > 0 ? parts.join(' ') : undefined;
+  return readOutline(stripped, outline, normalizeText);
 }
 
 /**

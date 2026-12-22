@@ -1,0 +1,202 @@
+{
+  "status": "ok",
+  "message-type": "work",
+  "message-version": "1.0.0",
+  "message": {
+    "indexed": {
+      "date-parts": [[2025, 12, 13]],
+      "date-time": "2025-12-13T16:20:25Z",
+      "timestamp": 1765642825032,
+      "version": "3.48.0"
+    },
+    "reference-count": 3,
+    "publisher": "BMJ",
+    "issue": "Suppl 2",
+    "content-domain": {
+      "domain": [],
+      "crossmark-restriction": false
+    },
+    "short-container-title": ["Gut"],
+    "published-print": {
+      "date-parts": [[2010, 9]]
+    },
+    "abstract": "<jats:sec>\n                    <jats:title>Introduction</jats:title>\n                    <jats:p>A follow-up study1 of 770 PBC patients found that their survival was much poorer than an age- and sex-matched population (standardised mortality ratio for PBC patients was 2.87). Excluding deaths from hepatic causes, the standardised mortality ratio for PBC patients was 1.73: the balance of the risk was of a cardiac-related death the mechanism by which the disease could affect cardiac tissue was unclear. 50% of PBC patients suffer systemic fatigue, and in these the risk of cardiac-related death has been shown to be higher than in non-fatigued patients.2</jats:p>\n                  </jats:sec>\n                  <jats:sec>\n                    <jats:title>Method</jats:title>\n                    <jats:p>15 proven PBC stage I–II patients were recruited (age: 48±6 y) and 8 age, weight and height- matched female subjects were recruited as controls (age: 52±11 y). MRI short axis cardiac tagging was used to measure circumferential strain and torsion throughout the cardiac cycle.3 Patient and control subject fatigue severity was assessed by means of a validated questionnaire, the Fatigue Impact Score (FIS), where 0 indicates no fatigue to a maximum of 160. Patients were divided into two groups: those without significant fatigue (defined as FIS&lt;25) and those with severe fatigue (FIS&gt;50). All controls had FIS &lt;25.</jats:p>\n                  </jats:sec>\n                  <jats:sec>\n                    <jats:title>Results</jats:title>\n                    <jats:p>In fatigued PBC patients, cardiac torsion was increased and circumferential strain significantly decreased compared to controls and non-fatigued PBC patients, indicating impaired subendocardial myofibre function, which is characteristic of advanced ageing.3 Anatomical MRI showed no morphological or functional alteration in the hearts of either group of PBC patients compared to controls.</jats:p>\n                    <jats:table-wrap id=\"tbl1\" position=\"anchor\">\n                      <jats:label>Abstract P02 Table 1</jats:label>\n                      <jats:caption>\n                        <jats:p>Results</jats:p>\n                      </jats:caption>\n                      <jats:table frame=\"hsides\" rules=\"groups\">\n                        <jats:thead>\n                          <jats:tr>\n                            <jats:td rowspan=\"1\" colspan=\"1\"/>\n                            <jats:td rowspan=\"1\" colspan=\"1\">Control</jats:td>\n                            <jats:td rowspan=\"1\" colspan=\"1\">PBC non-fatigued</jats:td>\n                            <jats:td rowspan=\"1\" colspan=\"1\">PBC fatigued</jats:td>\n                          </jats:tr>\n                        </jats:thead>\n                        <jats:tbody>\n                          <jats:tr>\n                            <jats:td rowspan=\"1\" colspan=\"1\">Torsion to endocardial strain ratio</jats:td>\n                            <jats:td align=\"char\" char=\"±\" rowspan=\"1\" colspan=\"1\">0.46±0.14</jats:td>\n                            <jats:td align=\"char\" char=\"±\" rowspan=\"1\" colspan=\"1\">0.44±0.12</jats:td>\n                            <jats:td align=\"char\" char=\"±\" rowspan=\"1\" colspan=\"1\">0.70±0.13*</jats:td>\n                          </jats:tr>\n                          <jats:tr>\n                            <jats:td rowspan=\"1\" colspan=\"1\">Peak torsion</jats:td>\n                            <jats:td align=\"char\" char=\"±\" rowspan=\"1\" colspan=\"1\">6.3±1.9</jats:td>\n                            <jats:td align=\"char\" char=\"±\" rowspan=\"1\" colspan=\"1\">5.6±1.4</jats:td>\n                            <jats:td align=\"char\" char=\"±\" rowspan=\"1\" colspan=\"1\">7.9±1.4*</jats:td>\n                          </jats:tr>\n                          <jats:tr>\n                            <jats:td rowspan=\"1\" colspan=\"1\">Peak endocardial circumferential strain</jats:td>\n                            <jats:td align=\"char\" char=\"±\" rowspan=\"1\" colspan=\"1\">18.9±1.6</jats:td>\n                            <jats:td align=\"char\" char=\"±\" rowspan=\"1\" colspan=\"1\">19.0±2.0</jats:td>\n                            <jats:td align=\"char\" char=\"±\" rowspan=\"1\" colspan=\"1\">16.5±2.4*</jats:td>\n                          </jats:tr>\n                        </jats:tbody>\n                      </jats:table>\n                      <jats:table-wrap-foot>\n                        <jats:fn id=\"table-fn1\">\n                          <jats:label>*</jats:label>\n                          <jats:p>p &lt;0.05 by ANOVA.</jats:p>\n                        </jats:fn>\n                      </jats:table-wrap-foot>\n                    </jats:table-wrap>\n                  </jats:sec>\n                  <jats:sec>\n                    <jats:title>Conclusion</jats:title>\n                    <jats:p>In PBC patients with severe fatigue we have found changes in the relationship between peak torsion and circumferential strain indicating that these patients may have suffered effective ageing of their hearts. This is in alignment with previous findings that PBC patients with substantial fatigue had a greater risk of cardiac-related death.</jats:p>\n                  </jats:sec>",
+    "DOI": "10.1136/gut.2010.223362.28",
+    "type": "journal-article",
+    "created": {
+      "date-parts": [[2017, 7, 21]],
+      "date-time": "2017-07-21T18:43:33Z",
+      "timestamp": 1500662613000
+    },
+    "page": "A12.2-A12",
+    "source": "Crossref",
+    "is-referenced-by-count": 1,
+    "title": [
+      "P02 Impaired subendocardial myofibre function in primary biliary cirrhosis: Abstract P02 Table 1"
+    ],
+    "prefix": "10.1136",
+    "volume": "59",
+    "author": [
+      {
+        "given": "I",
+        "family": "Patanwala",
+        "sequence": "first",
+        "affiliation": [],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "K",
+        "family": "Hollingsworth",
+        "sequence": "additional",
+        "affiliation": [],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "J",
+        "family": "Newton",
+        "sequence": "additional",
+        "affiliation": [],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "I",
+        "family": "Patanwala",
+        "sequence": "additional",
+        "affiliation": [],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "R",
+        "family": "Taylor",
+        "sequence": "additional",
+        "affiliation": [],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "A",
+        "family": "Blamire",
+        "sequence": "additional",
+        "affiliation": [],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "D",
+        "family": "Jones",
+        "sequence": "additional",
+        "affiliation": [],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      }
+    ],
+    "member": "239",
+    "published-online": {
+      "date-parts": [[2010, 11, 16]]
+    },
+    "reference": [
+      {
+        "key": "2025121308153690000_59.Suppl_2.A12-b.1",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1053/gast.2002.36027"
+      },
+      {
+        "key": "2025121308153690000_59.Suppl_2.A12-b.2",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1016/S0168-8278(03)00270-8"
+      },
+      {
+        "key": "2025121308153690000_59.Suppl_2.A12-b.3",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1152/ajpheart.00074.2006"
+      }
+    ],
+    "container-title": ["Gut"],
+    "original-title": [],
+    "language": "en",
+    "link": [
+      {
+        "URL": "https://syndication.highwire.org/content/doi/10.1136/gut.2010.223362.28",
+        "content-type": "unspecified",
+        "content-version": "vor",
+        "intended-application": "similarity-checking"
+      }
+    ],
+    "deposited": {
+      "date-parts": [[2025, 12, 13]],
+      "date-time": "2025-12-13T16:15:41Z",
+      "timestamp": 1765642541000
+    },
+    "score": 1,
+    "resource": {
+      "primary": {
+        "URL": "https://gut.bmj.com/lookup/doi/10.1136/gut.2010.223362.28"
+      }
+    },
+    "subtitle": [],
+    "short-title": [],
+    "issued": {
+      "date-parts": [[2010, 9]]
+    },
+    "references-count": 3,
+    "journal-issue": {
+      "issue": "Suppl 2",
+      "published-online": {
+        "date-parts": [[2010, 11, 16]]
+      },
+      "published-print": {
+        "date-parts": [[2010, 9]]
+      }
+    },
+    "alternative-id": ["10.1136/gut.2010.223362.28"],
+    "URL": "https://doi.org/10.1136/gut.2010.223362.28",
+    "relation": {},
+    "ISSN": ["0017-5749", "1468-3288"],
+    "issn-type": [
+      {
+        "type": "print",
+        "value": "0017-5749"
+      },
+      {
+        "type": "electronic",
+        "value": "1468-3288"
+      }
+    ],
+    "subject": [],
+    "published": {
+      "date-parts": [[2010, 9]]
+    }
+  }
+}
