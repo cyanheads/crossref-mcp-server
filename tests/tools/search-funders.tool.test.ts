@@ -1573,7 +1573,6 @@ describe('searchFundersTool offset windows', () => {
       expect(infoSpy).not.toHaveBeenCalledWith(
         'Clamped page-size input to per-call cap',
         expect.anything(),
-        CALL_SCOPE,
       );
     });
 

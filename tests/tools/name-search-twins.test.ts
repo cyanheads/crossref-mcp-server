@@ -155,13 +155,13 @@ describe.each(TOOLS)('$name inputs a call does not use', (tool) => {
       `${UNREAD_CURSOR} ${QUERY_IGNORED}`,
     ],
   ])('names %s in notice and returns the same record', async (_label, input, notice) => {
-    const plain = structuredOf(await run('query' in input ? { query: QUERY } : tool.byId));
+    const plain = structuredOf(await run(tool.idInput in input ? tool.byId : { query: QUERY }));
     const { notice: said, ...rest } = structuredOf(await run(input));
 
     expect(said).toBe(notice);
     expect(rest[tool.listKey]).toHaveLength(1);
     expect(rest).not.toHaveProperty(tool.worksKey);
-    if (!(tool.idInput in input)) expect(rest).toEqual(plain);
+    expect(rest).toEqual(plain);
   });
 
   it('sends one request for each, the works list unread', async () => {

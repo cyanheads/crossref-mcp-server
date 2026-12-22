@@ -561,12 +561,20 @@ describe('numberCitations', () => {
     });
   });
 
+  /** Read beside titles they do not open with, so only the citations themselves can settle it. */
   it.each<[string, string[]]>([
     ['a single citation', ['[1]M. R. Mehra']],
     ['no citation', []],
     ['an unnumbered style', ['Mehra, M. R. (2020).', 'Harris, C. R. (2020).']],
     ['one citation without the label', ['[1]M. R. Mehra', 'Harris, C. R.']],
     ['two labels', ['[1]M. R. Mehra', '1.Harris']],
+    ['BibTeX', ['@article{A, year={1}}', '@article{B, year={1}}']],
+    ['RIS', ['TY  - JOUR\nER  - ', 'TY  - JOUR\nER  - ']],
+  ])('leaves %s as it came', (_what, citations) => {
+    expect(numberCitations(citations, read(citations))).toEqual({ citations, numbering: 'none' });
+  });
+
+  it.each<[string, string[]]>([
     ['titles opening with 1H', ['1H NMR, 1998', '1H-NMR Spectra, 2011']],
     ['titles opening with 1st', ['1st International', '1st Workshop']],
     [
@@ -577,9 +585,7 @@ describe('numberCitations', () => {
     ['titles opening with a number and a word', ['1 Introduction', '1000 Genomes']],
     ['titles opening with a decimal', ['1.5 T MRI', '1.5 T MRI']],
     ['titles opening with a locant', ['1,3-Butadiene', '1,2-Dichloroethane']],
-    ['BibTeX', ['@article{A, year={1}}', '@article{B, year={1}}']],
-    ['RIS', ['TY  - JOUR\nER  - ', 'TY  - JOUR\nER  - ']],
-  ])('leaves %s as it came', (_what, citations) => {
+  ])('leaves %s as they came', (_what, citations) => {
     // What opens each of these, where a label could, is its title.
     const titles = citations.map((citation) => [citation]);
     expect(numberCitations(citations, titles)).toEqual({ citations, numbering: 'none' });
