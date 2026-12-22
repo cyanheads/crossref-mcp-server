@@ -2,7 +2,7 @@
 
 **Server:** @cyanheads/crossref-mcp-server
 **Version:** 0.6.0
-**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.26`
+**Framework:** [@cyanheads/mcp-ts-core](https://www.npmjs.com/package/@cyanheads/mcp-ts-core) `^0.13.27`
 **Engines:** Bun ≥1.4.4, Node ≥24.0.0
 **MCP SDK:** `@modelcontextprotocol/server` ^2.4.0
 **Zod:** ^4.6.7
@@ -32,7 +32,7 @@ Tailor suggestions to what's actually missing or stale — don't recite the full
 
 ## Domain
 
-crossref-mcp-server wraps the [Crossref REST API](https://api.crossref.org/) to expose canonical scholarly metadata for ~188 million registered works (journal articles, books, book chapters, conference papers, preprints, datasets, components). It is the authoritative source for DOI-registered metadata — titles, authors, affiliations, abstracts (where deposited), licenses, full-text links, funder acknowledgements, and outgoing reference lists.
+crossref-mcp-server wraps the [Crossref REST API](https://api.crossref.org/) to expose canonical scholarly metadata for 190M+ registered works (journal articles, books, book chapters, conference papers, preprints, datasets, components). It is the authoritative source for DOI-registered metadata — titles, authors, affiliations, abstracts (where deposited), licenses, full-text links, funder acknowledgements, and outgoing reference lists.
 
 **Pairs with:** pubmed-mcp-server (biomedical abstracts/MeSH), openalex-mcp-server (citation graphs, topics, analytics), arxiv-mcp-server (preprints — their DOIs resolve through Crossref), biorxiv-mcp-server (preprints — same).
 
@@ -45,16 +45,16 @@ crossref-mcp-server wraps the [Crossref REST API](https://api.crossref.org/) to 
 - **Offset paging is capped at ~10K** on `/works` and `/funders/{id}/works`, the two routes the works lists read (100K on the `/journals` and `/funders` name searches). Deep paging requires `cursor=*` on the first request, then chaining `next-cursor` tokens; the name-search routes do not accept a cursor. Cursor and offset cannot be combined.
 - **A cursor walk is ended by an empty page, never by upstream.** Crossref's `next-cursor` is a search-after key (it decodes to `<sort-value>,<DOI>` and changes on every page), and the last partial page of a list still carries one, so a token's presence never means more records remain. Every cursor surface withholds its continuation token once a page comes back empty — Crossref currently sends none on that page, but has handed back the token that produced it before.
 - **A cursor cannot carry a publication-date sort.** Crossref refuses `published`, `published-print`, `published-online`, and `issued` beside `cursor` (`sort-criteria-incompatible-with-cursor`), and a walk with no sort runs oldest-registered first. The journal and funder works lists therefore walk a `works_cursor` by `sort=created&order=desc` (newest registered first) and keep `sort=published&order=desc` on offset pages; `crossref_search_works` passes the caller's `sort` and `order` through — a refusal comes back as `sort_cursor_conflict` — except on a cursor walk with a query term and no `sort`, which it sends as `sort=score` without `order` (a no-sort walk carries no ranking, Crossref ignores `order` without `sort`, and `score&order=asc` inverts the ranking). A filter-only walk and offset pages get no default sort.
-- **`select=` works on `/works` and `/funders/{id}/works`, never on `/works/{doi}`** (400 `parameter-not-allowed`), so `crossref_get_references` fetches the full record and extracts `reference[]` client-side. Every works-list request names the fields its summary reads — `crossref_search_works` the caller's `fields`, or its default selection (`DEFAULT_FIELDS`: 23 names, including `references-count` — every selectable name except the opt-in `funder`, `license`, `link`) when there are none; the journal and funder works lists `WORKS_LIST_SELECT`, and the published-version lookup `DOI,type,title` — since without one Crossref returns whole records, reference lists included.
-- **A works page can be too large for Crossref to assemble.** Crossref answers a page whose content passes its 104,857,600-byte buffer with HTTP 500 and a body naming `ContentTooLongException` — deterministically, and under either `crossref_search_works` rows cap, since long author lists are what fill one. `responseError` reads a 500's body (at most 64 KiB, for at most 2 s) to classify it as `page_too_large`, whose recovery names halving `rows`, again if that page is refused too, or `fields` without `author`: no row count predicts the refusal, the sizes Crossref reports are not proportional to `rows`, and leaving out `abstract` does not avoid it. `WORKS_LIST_SELECT` selects no `author`, so the journal and funder works lists cannot reach it.
-- **Filter keys use hyphens.** e.g. `has-abstract`, `has-references`, `has-full-text`, `from-pub-date`. No `is_open_access` filter exists — use `license.url` with a Creative Commons license URL for open-access content. `directory:DOAJ` passes Crossref's validator but every request carrying it is answered with HTTP 500, so no surface recommends it.
-- **A DOI is accepted wrapped in its resolver, and retried once on 404 without trailing sentence punctuation.** `https://doi.org/…`, `https://dx.doi.org/…`, and `doi:…` each name exactly one DOI, so `normalizeDoi` in the service unwraps them and every DOI-bearing input admits them. Crossref's own paths take the bare DOI, so the unwrap happens at the head of the handler and everything below it — request path, logs, `doi_not_found` message and `data.doi` — reads the bare form. On `crossref_get_work` and `crossref_get_references`, if `/works/{doi}` returns 404 for a DOI ending in `.`, `,`, `;`, `:`, `"`, `'`, or an unbalanced `)` or `]`, `resolveWorkWithPunctuationRetry` retries once with `stripTrailingDoiPunctuation(doi)` when stripping changes the DOI and `hasDoiSuffix(stripped)` confirms a non-empty suffix after `/` (preventing empty-suffix inputs like `10.1038/.` from retrying or hitting `doiRA` as `10.1038/`), recording the retry in `notice`.
+- **`select=` works on `/works` and `/funders/{id}/works`, never on `/works/{doi}`** (400 `parameter-not-allowed`), so `crossref_get_references` fetches the full record and extracts `reference[]` client-side. Every works-list request names the fields its summary reads — `crossref_search_works` the caller's `fields`, or its default selection (`DEFAULT_FIELDS` in `search-works-fields.ts`: 27 names, every selectable name except the 8 in `OPT_IN_FIELDS`) when there are none; the journal and funder works lists `WORKS_LIST_SELECT`, and the published-version lookup `DOI,type,title` — since without one Crossref returns whole records, reference lists included.
+- **A works page can be too large for Crossref to assemble.** Crossref answers a page whose content passes its 104,857,600-byte buffer with HTTP 500 and a body naming `ContentTooLongException` — deterministically, and under either `crossref_search_works` rows cap, since long author lists are what fill one. `responseError` reads a 500's body (at most 64 KiB, for at most 2 s) to classify it as `page_too_large`, whose recovery names halving `rows`, again if that page is refused too, or `fields` without `author` and `editor`: no row count predicts the refusal, the sizes Crossref reports are not proportional to `rows`, and leaving out `abstract` does not avoid it. `WORKS_LIST_SELECT` selects no contributors, so the journal and funder works lists cannot reach it.
+- **Filter keys use hyphens.** e.g. `has-abstract`, `has-references`, `has-full-text`, `from-pub-date`. No `is_open_access` filter exists — use `license.url` with a Creative Commons license URL for open-access content, repeating the key for `https` and `http`, with and without the final slash (it matches the URL as deposited). `directory:DOAJ` passes Crossref's validator but every request carrying it is answered with HTTP 500, so no surface recommends it.
+- **A DOI is read as pasted, and looked up once more cleaned up after a 404.** `doiSchema()` / `funderDoiSchema()` (`mcp-server/tools/doi-input.ts`) admit a doi.org link, a `doi:` label, padding, brackets or quotes (`CROSSREF_NORMALIZE_INPUTS=false` narrows to bare, resolver-linked, or `doi:`-prefixed). Each handler reads the value once through `readDoi` / `readFunderDoi`, so request path, logs, and messages read the bare form. `parseDoi` (`services/crossref/doi.ts`) returns the DOI as typed less its wrapping, plus `retryDoi` with every cleanup at once (percent-encoding, a link's query string, fragment, and trailing slashes, invisible characters, trailing punctuation). `resolveWork` sends `retryDoi` only after a 404 (citations do the same per item) and `notice` names both. The typed DOI goes first because a `%`, `?`, or `#` may be its own; `BARE_DOI` keeps `10.1038/.` from retrying as `10.1038/`.
 - **Aliased DOIs resolve to their prime record on `/works/{doi}`, never in a `doi` filter.** Crossref follows retired DOIs to their prime record, which carries the retired spellings in `aliases`. `crossref_get_work` relays `aliases` as deposited (omitted when empty), and both `crossref_get_work` and `crossref_get_references` emit an alias-redirect `notice` when `raw.DOI` differs from `resolvedDoi` case-insensitively. In `crossref_search_works`, an aliased DOI matches no row in a `doi` filter.
 - **Preprint `publishedVersions` ORs case variants and notes case-sensitivity on empty results.** Crossref's `relation.object` filter matches case-sensitively while Crossref lowercases `raw.DOI`. On `posted-content` records of subtype `preprint`, `crossref_get_work` ORs `raw.DOI` with `resolvedDoi` when they differ only in letter case (never an unrelated alias spelling), and emits a case-sensitivity `notice` when no published version matches.
-- **Page-size inputs clamp by default (`CROSSREF_CLAMP_LIMITS=true`).** `pageSizeSchema()` omits `.max()` under the default posture so oversized `rows`, `authorLimit`, and `limit` values reach the handler and clamp via `clampPageSize()` — emitting a `notice`, one `ctx.log.info`, and incrementing the bounded OTel counter `crossref.page_size.clamped`. Setting `CROSSREF_CLAMP_LIMITS=false` restores schema-level `.max()` rejection at each input's cap (including `crossref_search_works`'s 200/500 `rows` tiers). Single-record `issn` and `funder_doi` lookups without `include_works` ignore `rows`.
-- **Citation formatting uses `/works/{doi}/transform` with bounded batch concurrency.** `crossref_format_citations` formats 1–25 Crossref DOIs (`bibtex`, `ris`, or `text` with CSL `style` defaulting to `apa`, lowercased; ignored with a `notice` on `bibtex`/`ris`), runs up to 3 concurrent requests with `CROSSREF_MAILTO` set (1 anonymous) under a 45 s batch deadline (`CROSSREF_TIMEOUT_MS` when longer), follows HTTP 308 aliases, returns per-item `doi_not_found` (without calling `doi.org/doiRA/`) and partial transient failures, and aborts call-level on `style_not_found` (HTTP 406), exhausted `rate_limited`, or total transient outage.
-- **A not-found DOI costs up to two more requests, both to `https://doi.org`.** The registry lookup (`https://doi.org/doiRA/{doi}`) names the agency — using the stripped `lookupDoi` after a punctuation-stripped retry that also missed (when a non-empty suffix remains after `/`); when it names DataCite, JaLC, mEDRA, KISTI, or OP, one more request to `https://doi.org/{doi}` asks for CSL-JSON, inside the same one-timeout window as the registry lookup, and the citation reaches `data.citation` and the message. Every other outcome leaves the error as it was without one.
-- **Every Crossref request settles within one 25 s deadline** (`CROSSREF_TIMEOUT_MS` when longer) across its attempts, backoffs, and honored `Retry-After` waits, so with `CROSSREF_TIMEOUT_MS` at 25 s or under (the default is 10 s) the longest chain (a journal or funder record, then its works list) answers inside the 60 s MCP client default. A spent deadline reports the last completed attempt's 429, else the failure it left no room to retry, else `request_timeout`; `retry_deadline_exceeded` never leaves the service. An attempt that hits `CROSSREF_TIMEOUT_MS` is still not retried.
+- **Page-size inputs clamp by default (`CROSSREF_CLAMP_LIMITS=true`).** `pageSizeSchema()` omits `.max()` under the default posture so oversized `rows`, `authorLimit`, `funderLimit`, `limit`, and `dois` values reach the handler and clamp via `clampPageSize()` — emitting a `notice`, one `ctx.log.info`, and incrementing the bounded OTel counter `crossref.page_size.clamped`. Setting `CROSSREF_CLAMP_LIMITS=false` restores schema-level `.max()` rejection at each input's cap (including `crossref_search_works`'s two `rows` tiers: 500 when `fields` names `abstract` or `assertion` or is omitted, else 1000). Single-record `issn` and `funder_doi` lookups without `include_works` ignore `rows`.
+- **Citation formatting uses `/works/{doi}/transform` with bounded batch concurrency.** `crossref_format_citations` formats the first 25 distinct DOIs of up to 500 and returns the rest in `remainingDois` (`bibtex`, `ris`, or `text` with CSL `style` defaulting to `apa`, lowercased; ignored with a `notice` on `bibtex`/`ris`), converts deposited markup, reads the updates and titles of the cited works in one extra request whose failure never fails the call, numbers numbered styles across the batch (the titles tell a label from a title that opens with a 1; without them only bracketed labels are numbered and `notice` says so), runs up to 3 concurrent requests with `CROSSREF_MAILTO` set (1 anonymous) under a 45 s batch deadline (`CROSSREF_TIMEOUT_MS` when longer), follows HTTP 308 aliases, returns per-item `doi_not_found` (without calling `doi.org/doiRA/`), `format_unavailable` (a 406 that does not name `style-not-found`), and partial transient failures, and aborts call-level on `style_not_found`, exhausted `rate_limited`, or total transient outage.
+- **A not-found DOI costs up to two more requests, both to `https://doi.org`.** The registry lookup (`https://doi.org/doiRA/{doi}`) names the agency — using the cleaned-up `lookupDoi` when that was tried and also missed; when it names DataCite, JaLC, mEDRA, KISTI, or OP, one more request to `https://doi.org/{doi}` asks for CSL-JSON, inside the same one-timeout window as the registry lookup, and the citation reaches `data.citation` and the message. Every other outcome leaves the error as it was without one.
+- **Every Crossref request settles within one 25 s deadline** (`CROSSREF_TIMEOUT_MS` when longer) across its attempts, backoffs, and honored `Retry-After` waits. A tool call that chains requests (`crossref_get_work`, `crossref_get_references`, both name searches) also shares one 50 s deadline opened with `svc.openCall()`, and a citation batch has its 45 s one, each raised the same way. A spent deadline reports the last completed attempt's 429, else the failure it left no room to retry, else `request_timeout`; `retry_deadline_exceeded` never leaves the service. An attempt that hits `CROSSREF_TIMEOUT_MS` is still not retried.
 
 ---
 
@@ -76,17 +76,16 @@ crossref-mcp-server wraps the [Crossref REST API](https://api.crossref.org/) to 
 
 ```ts
 import { tool, z } from '@cyanheads/mcp-ts-core';
+import { doiDescription, doiSchema, readDoi } from '@/mcp-server/tools/doi-input.js';
 import { getCrossrefService } from '@/services/crossref/crossref-service.js';
+import { resolveWork } from '@/services/crossref/doi.js';
 
 export const getWorkTool = tool('crossref_get_work', {
   description: 'Resolve a DOI to its full Crossref metadata record.',
   annotations: { readOnlyHint: true, idempotentHint: true },
 
   input: z.object({
-    doi: z
-      .string()
-      .regex(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:)?10\.\d{4,9}\/\S+$/i)
-      .describe('DOI in the format "10.NNNN/suffix", e.g. "10.1038/nature12373". A resolver-wrapped form is accepted and unwrapped.'),
+    doi: doiSchema().describe(doiDescription()),
   }),
 
   output: z.object({
@@ -107,14 +106,14 @@ export const getWorkTool = tool('crossref_get_work', {
   ],
 
   async handler(input, ctx) {
-    const doi = normalizeDoi(input.doi);
-    ctx.log.info('Executing crossref_get_work', { doi });
+    const reading = readDoi('doi', input.doi, { tool: 'crossref_get_work', log: ctx.log });
+    ctx.log.info('Executing crossref_get_work', { doi: reading.doi });
     const svc = getCrossrefService();
-    const work = await svc.getWork(doi, ctx);
-    if (!work) {
-      throw ctx.fail('doi_not_found', `No record for DOI ${doi}`);
+    const resolved = await resolveWork(svc, reading, ctx, { deadline: svc.openCall() });
+    if (!resolved.found) {
+      throw ctx.fail('doi_not_found', `No record for DOI ${reading.doi}`);
     }
-    return work;
+    return projectWork(resolved.raw); // raw record → output shape
   },
 
   format: (result) => [{
@@ -136,6 +135,7 @@ const ServerConfigSchema = z.object({
   baseUrl: z.string().url().default('https://api.crossref.org').describe('Crossref API base URL'),
   timeoutMs: z.coerce.number().min(1000).max(60000).default(10000).describe('Per-attempt timeout in ms'),
   clampLimits: z.stringbool().default(true).describe('Clamp oversized page-size inputs with a notice instead of rejecting at schema validation'),
+  normalizeInputs: z.stringbool().default(true).describe('Accept a DOI or funder DOI in the form it was pasted'),
 });
 
 let _config: z.infer<typeof ServerConfigSchema> | undefined;
@@ -145,6 +145,7 @@ export function getServerConfig() {
     baseUrl: 'CROSSREF_BASE_URL',
     timeoutMs: 'CROSSREF_TIMEOUT_MS',
     clampLimits: 'CROSSREF_CLAMP_LIMITS',
+    normalizeInputs: 'CROSSREF_NORMALIZE_INPUTS',
   });
   return _config;
 }
@@ -200,12 +201,12 @@ errors: [
     recovery: 'Verify the DOI or use crossref_search_works to find similar works.' },
 ],
 async handler(input, ctx) {
-  const doi = normalizeDoi(input.doi);
-  const work = await svc.getWork(doi, ctx);
-  if (!work) {
-    throw ctx.fail('doi_not_found', `No record for DOI ${doi}`, { doi });
+  const reading = readDoi('doi', input.doi, { tool: 'crossref_get_work', log: ctx.log });
+  const resolved = await resolveWork(svc, reading, ctx);
+  if (!resolved.found) {
+    throw ctx.fail('doi_not_found', `No record for DOI ${reading.doi}`, { doi: reading.doi });
   }
-  return work;
+  return projectWork(resolved.raw);
 }
 ```
 
@@ -218,9 +219,9 @@ throw notFound('No record for DOI', { doi });
 throw serviceUnavailable('Crossref API unavailable', {}, { cause: err });
 ```
 
-**Keep the upstream request URL and response body off `error.data`.** It reaches the client as `structuredContent.error.data`, and `CROSSREF_BASE_URL` is operator-configurable, so a deployment pointed at a private mirror would hand that hostname — plus every query string this server builds — to every caller on every failure. `httpErrorFromResponse` omits the URL by default (`includeUrl` stays unpassed), no throw site adds it back, and `CrossrefService.request` logs it once per failed call through the Pino-only `logger` instead. `ctx.log` is not an alternative: it is dual-sink and ships to the client as `notifications/message`. The body stays off for a different reason: a Crossref 5xx body is a Java exception with a stack excerpt, which gives the caller nothing to act on, so every `httpErrorFromResponse` call passes `captureBody: false` and keeps only the status and a readable message. A 500's body is read before that call and never relayed: `responseError` reads it under two bounds, 64 KiB and 2 s from the start of the read, only to tell Crossref's `ContentTooLongException` from an outage; a body not whole within them is cancelled and the 500 stays the retried `upstream_unavailable`. The two integers its message gives are all of it that reach the `page_too_large` message.
+**Keep the upstream request URL and response body off `error.data`.** It reaches the client as `structuredContent.error.data`, and `CROSSREF_BASE_URL` is operator-configurable, so a deployment pointed at a private mirror would hand that hostname — plus every query string this server builds — to every caller on every failure. `httpErrorFromResponse` omits the URL by default (`includeUrl` stays unpassed), no throw site adds it back, and `CrossrefClient.send` logs it once per failed call through the Pino-only `logger` instead. `ctx.log` is not an alternative: it is dual-sink and ships to the client as `notifications/message`. The body stays off for a different reason: a Crossref 5xx body is a Java exception with a stack excerpt, which gives the caller nothing to act on, so every `httpErrorFromResponse` call passes `captureBody: false` and keeps only the status and a readable message. A 500's body is read before that call and never relayed: `responseError` reads it under two bounds, 64 KiB and 2 s from the start of the read, only to tell Crossref's `ContentTooLongException` from an outage; a body not whole within them is cancelled and the 500 stays the retried `upstream_unavailable`. The two integers its message gives are all of it that reach the `page_too_large` message.
 
-**Crossref's rejections of caller input are declared reasons.** A 400, a 404 whose body is `cursor-invalid`, and a 406 on `/works/{doi}/transform` (`style-not-found`) map onto the entries beside `UPSTREAM_ERROR_CONTRACT` in `upstream-errors.ts`: `unknown_filter` (`filter-not-available`, with `data.suggestion` when Crossref lists the hyphenated key as valid), `sort_cursor_conflict`, `invalid_cursor`, `invalid_parameter` for any other 400 type or a body that does not parse, and `style_not_found` (`STYLE_NOT_FOUND`, declared on `crossref_format_citations`, aborting the batch immediately). `data.rejected` lists every entry of a 400/404 rejection as `{ type, value }` and the reason follows the first; a blank filter value never reaches Crossref to be rejected — `crossref_search_works` drops it first. Any other 404 passes through untouched for the handlers' `*_not_found` reasons. An `issn` filter value Crossref cannot read — no run of seven digits and a check character once everything but digits and `X` is stripped — is refused before the request as `invalid_parameter`, since Crossref answers one with a 500 that would read as an outage; every spelling Crossref does read (`0028–0836`, `ISSN 0028-0836`) goes through as written. `crossref_search_works` declares the four 400/404 rejection reasons; the journal and funder tools declare `invalid_cursor` and `invalid_parameter`; `crossref_format_citations` declares `STYLE_NOT_FOUND`. Beside them sits `page_too_large`, a 500 rather than a rejection — Crossref refusing a works page too large to assemble (Key domain constraints) — which `crossref_search_works` alone declares. Values a rejection quotes for the caller to send back verbatim — the `*` that restarts a cursor walk in the `invalid_cursor` hint, the hyphenated key `unknown_filter` suggests — are declared as the error's `literals` (`upstreamError` in `upstream-errors.ts`), so `content[]` renders each as a code span rather than an escaped `\*`.
+**Crossref's rejections of caller input are declared reasons.** A 400, a 404 whose body is `cursor-invalid`, and a 406 on `/works/{doi}/transform` (`style-not-found`) map onto the entries beside `UPSTREAM_ERROR_CONTRACT` in `upstream-errors.ts`: `unknown_filter` (`filter-not-available`, with `data.suggestion` when Crossref lists the hyphenated key as valid), `sort_cursor_conflict`, `invalid_cursor`, `invalid_parameter` for any other 400 type or a body that does not parse, and `style_not_found` (`STYLE_NOT_FOUND`, declared on `crossref_format_citations`, aborting the batch immediately). `data.rejected` lists every entry of a 400/404 rejection as `{ type, value }` and the reason follows the first; a blank filter value never reaches Crossref to be rejected — `crossref_search_works` drops it first. Any other 404 passes through untouched for the handlers' `*_not_found` reasons. An `issn` filter value Crossref cannot read — no run of seven digits and a check character once everything but digits and `X` is stripped — is refused before the request as `invalid_parameter`, since Crossref answers one with a 500 that would read as an outage; every spelling Crossref does read (`0028–0836`, `ISSN 0028-0836`) goes through as written. `works-filter.ts` also sends `doi`/`updates` and `container-title`/`group-title` values with a second spelling (cleaned-up DOI, `&amp;`-escaped title) and drops `Z`, `+00:00`, and fractional seconds from date bounds. The journal and funder tools refuse a `query` with no letter or digit as `invalid_parameter`. A comma inside a filter value swaps the rejection's recovery for one naming the comma. 414/431 is `request_too_long`, declared on the three search tools. `crossref_search_works` declares the four 400/404 rejection reasons; the journal and funder tools declare `invalid_cursor` and `invalid_parameter`; `crossref_format_citations` declares `STYLE_NOT_FOUND`. Beside them sits `page_too_large`, a 500 rather than a rejection — Crossref refusing a works page too large to assemble (Key domain constraints) — which `crossref_search_works` alone declares. Values a rejection quotes for the caller to send back verbatim — the `*` that restarts a cursor walk in the `invalid_cursor` hint, the hyphenated key `unknown_filter` suggests — are declared as the error's `literals` (`upstreamError` in `upstream-errors.ts`), so `content[]` renders each as a code span rather than an escaped `\*`.
 
 See framework CLAUDE.md and the `api-errors` skill for the full auto-classification table, all factories, and the contract reference.
 
@@ -232,10 +233,25 @@ See framework CLAUDE.md and the `api-errors` skill for the full auto-classificat
 src/
   index.ts                              # createApp() entry point
   config/
-    server-config.ts                    # CROSSREF_MAILTO, CROSSREF_BASE_URL, CROSSREF_TIMEOUT_MS, CROSSREF_CLAMP_LIMITS
+    server-config.ts                    # CROSSREF_MAILTO, CROSSREF_BASE_URL, CROSSREF_TIMEOUT_MS, CROSSREF_CLAMP_LIMITS, CROSSREF_NORMALIZE_INPUTS
   services/
     crossref/
-      crossref-service.ts               # HTTP client, polite-pool User-Agent, retry, pagination, DOI punctuation retry, registry/citation lookup, published-version lookup, citation formatting, rejection mapping
+      abstract-outline.ts               # An abstract's headings, lists, and tables, read into one line
+      bounded-text.ts                   # Error-body read bounded in bytes and time
+      citation-batch.ts                 # Citation batch: per-DOI transform requests, deadline, read of the cited works
+      citation-text.ts                  # Markup in a citation → text; numbered-style numbering
+      cited-works.ts                    # Updates and titles of the works a batch cites
+      crossref-client.ts                # HTTP client: User-Agent, retry, request and call deadlines, failure classification
+      crossref-service.ts               # CrossrefService facade the tools call
+      doi.ts                            # parseDoi / parseFunderId / resolveWork / stripTrailingDoiPunctuation
+      doi-registry.ts                   # doi.org agency and citation lookup after a 404
+      name-query.ts                     # Name respellings and the exact-name comparison
+      name-search.ts                    # /journals and /funders lookups and name searches
+      paging.ts                         # Offset ceilings and continuation
+      published-versions.ts             # Works naming a preprint
+      upstream-rejections.ts            # Crossref's rejection bodies → declared reasons
+      works-filter.ts                   # Filter string, ISSN check, value respellings
+      works-query.ts                    # Works-list query strings and result envelope
       date-parts.ts                     # parseDateParts / formatDateParts / resolveWorkDate / resolveWorkSummaryDate
       html-entities.ts                  # HTML5 named character reference table + single-pass decode
       link-text.ts                      # A link element's text, read once per closer, for the href check
@@ -247,13 +263,24 @@ src/
     tools/
       blank-input.ts                    # nonBlank / isBlank — a blank optional string reads as omitted
       cursor-notice.ts                  # cursorNotice — advisory notice for a cursor that does not decode as a Crossref continuation token
+      doi-input.ts                      # DOI and funder DOI schemas, readDoi / readFunderDoi, CROSSREF_NORMALIZE_INPUTS
+      name-search-notice.ts             # Name-search notices, ambiguity error, renderNotice
+      name-search-page.ts               # Name-list page caveats: unused inputs, offset window, past end
+      search-works-fields.ts            # DEFAULT_FIELDS / OPT_IN_FIELDS and the rows tier
+      search-works-summary.ts           # crossref_search_works row schema, projection, lines
+      work-abstract.ts                  # abstract field
+      work-contributors.ts              # authors / editors / translators / institutions
+      work-published-versions.ts        # publishedVersions field and notice
+      work-relations.ts                 # relations grouping
+      work-titles.ts                    # title / originalTitle / subtitle / container titles
+      works-list.ts                     # Journal and funder works-list row and page
       grant-rows.ts                     # GRANT_TITLE_NOTICE / hasUntitledGrant — the notice for a works-list grant row with no title
       markdown-text.ts                  # mdText / mdTextAtLineStart / mdTextInHeading — the content[] escape
       metadata-coverage.ts              # Coverage schema, projection, and renderer — member and journal tools
       page-size.ts                      # Per-input page-size caps, pageSizeSchema (CROSSREF_CLAMP_LIMITS), clampPageSize + crossref.page_size.clamped OTel counter
       registration-agency.ts            # notFoundDetail — not-found text branched on the DOI registry's answer, plus the citation of a DOI another agency registered (citationOf, citationSentence)
       work-assertions.ts                # clinicalTrialNumbers / assertions — fields, projection, lines
-      work-dates.ts                     # event / approved — fields, projection, line
+      work-dates.ts                     # event / approved / created / deposited — fields, projection, line
       work-funders-licenses-links.ts    # funders / licenses / links — schemas, projections, sections; rorId, UNNAMED
       work-grants-reviews.ts            # award / awardStart / projects / investigatorCount / review — fields, projections, lines
       work-locators.ts                  # volume / issue / page / articleNumber — fields, projection, line

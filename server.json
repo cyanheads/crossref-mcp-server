@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.cyanheads/crossref-mcp-server",
-  "description": "Resolve DOIs, search ~188M scholarly works, and fetch references via the Crossref REST API.",
+  "description": "Resolve DOIs, search 190M+ scholarly works, and fetch references via the Crossref REST API.",
   "repository": {
     "url": "https://github.com/cyanheads/crossref-mcp-server",
     "source": "github"
@@ -43,7 +43,14 @@
         },
         {
           "name": "CROSSREF_CLAMP_LIMITS",
-          "description": "Clamp oversized page-size inputs (rows, authorLimit, limit) to their per-call caps with a notice instead of rejecting them at schema validation.",
+          "description": "Clamp oversized page-size inputs (rows, authorLimit, funderLimit, limit, and the length of dois) to their per-call caps with a notice instead of rejecting them at schema validation.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "true"
+        },
+        {
+          "name": "CROSSREF_NORMALIZE_INPUTS",
+          "description": "Accept a DOI or funder DOI in the form it was pasted (padded, labeled \"DOI: \", bracketed or quoted, a doi.org link without its scheme or on www.doi.org, or with its slash percent-encoded) instead of rejecting it at schema validation.",
           "format": "boolean",
           "isRequired": false,
           "default": "true"
@@ -95,7 +102,14 @@
         },
         {
           "name": "CROSSREF_CLAMP_LIMITS",
-          "description": "Clamp oversized page-size inputs (rows, authorLimit, limit) to their per-call caps with a notice instead of rejecting them at schema validation.",
+          "description": "Clamp oversized page-size inputs (rows, authorLimit, funderLimit, limit, and the length of dois) to their per-call caps with a notice instead of rejecting them at schema validation.",
+          "format": "boolean",
+          "isRequired": false,
+          "default": "true"
+        },
+        {
+          "name": "CROSSREF_NORMALIZE_INPUTS",
+          "description": "Accept a DOI or funder DOI in the form it was pasted (padded, labeled \"DOI: \", bracketed or quoted, a doi.org link without its scheme or on www.doi.org, or with its slash percent-encoded) instead of rejecting it at schema validation.",
           "format": "boolean",
           "isRequired": false,
           "default": "true"
