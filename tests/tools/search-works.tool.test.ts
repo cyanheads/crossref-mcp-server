@@ -7,11 +7,10 @@ import { readFileSync } from 'node:fs';
 import { z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
-import { HtmlRenderer, Parser } from 'commonmark';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { searchWorksTool } from '@/mcp-server/tools/definitions/search-works.tool.js';
 import { GRANT_TITLE_NOTICE } from '@/mcp-server/tools/grant-rows.js';
-import { blockText, contentText, renderedText } from '../helpers/content.js';
+import { blockText, commonmark, contentText, renderedText } from '../helpers/content.js';
 
 vi.mock('@/services/crossref/crossref-service.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/crossref/crossref-service.js')>();
@@ -611,6 +610,44 @@ describe('searchWorksTool', () => {
     expect(result.works[0]?.title).toBe('CO2 & climate');
   });
 
+  it('omits a publisher deposited blank from both surfaces', async () => {
+    const ctx = createMockContext({ errors: searchWorksTool.errors });
+    mockSearchWorks.mockResolvedValue(
+      makeSearchResult({ items: [{ DOI: '10.1234/blank', title: ['Kept'], publisher: ' ' }] }),
+    );
+
+    const result = await searchWorksTool.handler(searchWorksTool.input.parse({}), ctx);
+
+    expect(result.works[0]).toMatchObject({ doi: '10.1234/blank', title: 'Kept' });
+    expect(result.works[0]).not.toHaveProperty('publisher');
+    expect(blockText(searchWorksTool.format!(result)[0])).not.toContain('**Publisher:**');
+  });
+
+  it('reads and describes a table in an abstract as crossref_get_work does', async () => {
+    const ctx = createMockContext({ errors: searchWorksTool.errors });
+    mockSearchWorks.mockResolvedValue(
+      makeSearchResult({
+        items: [
+          {
+            DOI: '10.1234/table',
+            abstract:
+              '<jats:p>Ages.</jats:p><jats:table><jats:tr><jats:td>Mean</jats:td><jats:td>61</jats:td></jats:tr><jats:tr><jats:td>Median</jats:td><jats:td>64</jats:td></jats:tr></jats:table>',
+          },
+        ],
+      }),
+    );
+
+    const result = await searchWorksTool.handler(searchWorksTool.input.parse({}), ctx);
+
+    expect(result.works[0]?.abstract).toBe('Ages. || Mean | 61 || Median | 64 ||');
+    const output = z.toJSONSchema(searchWorksTool.output, { io: 'output' }) as unknown as {
+      properties: { works: { items: { properties: Record<string, { description?: string }> } } };
+    };
+    expect(output.properties.works.items.properties.abstract?.description).toContain(
+      'in a table, "||" opens each row and closes the table and "|" separates cells',
+    );
+  });
+
   it('strips JATS markup and embedded newlines from title and container title', async () => {
     const ctx = createMockContext({ errors: searchWorksTool.errors });
     mockSearchWorks.mockResolvedValue(
@@ -880,17 +917,14 @@ describe('searchWorksTool page-size clamp', () => {
 });
 
 /**
- * `rows` is capped by what the selection carries: 200 when it includes `funder`, `license`, or
- * `link`, whatever else it names; otherwise 500 when it includes `abstract` or `author` — as an
- * omitted or empty `fields` does, selecting every default field — and not at all when it names
- * none of the five, beyond the schema's 1000. The cap keys on those names alone, so every other
- * selectable field takes Crossref's full page.
+ * `rows` is capped by what the selection carries: 500 when it includes `abstract` or `assertion`,
+ * whatever else it names — as an omitted or empty `fields` does, selecting `abstract` — and 1000,
+ * Crossref's own maximum, for every other selection. The cap keys on those two names alone, so a
+ * field added to the selectable list takes the full page unless it is named beside them.
  */
 describe('searchWorksTool rows cap by selection', () => {
-  const HEAVY_TIER =
-    'That cap holds for a fields selection including abstract or author; one naming neither takes rows up to 1000.';
-  const OPT_IN_TIER =
-    'That cap holds for a fields selection including funder, license, or link; without them, one including abstract or author takes rows up to 500, and one naming neither up to 1000.';
+  const FREE_TEXT_TIER =
+    'That cap holds for a fields selection including abstract or assertion; one naming neither takes rows up to 1000.';
   const ROUTE =
     'the last records offset paging reaches. To read past them, walk the list with cursor="*" and chain nextCursor; the walk starts at the first record, not after these.';
   const selectable = (
@@ -898,86 +932,18 @@ describe('searchWorksTool rows cap by selection', () => {
       properties: { fields: { items: { enum: string[] } } };
     }
   ).properties.fields.items.enum;
-  const CAPPING = ['abstract', 'author', 'funder', 'license', 'link'];
-  const light = selectable.filter((name) => !CAPPING.includes(name));
-
-  it.each([
-    ['funder', ['DOI', 'funder'], 201],
-    ['license', ['DOI', 'license'], 500],
-    ['link', ['link'], 1000],
-    ['funder beside abstract and author', ['author', 'abstract', 'funder'], 501],
-    ['every field', selectable, 1000],
-  ])(
-    'clamps rows at 200 once the selection includes %s, naming the other tiers',
-    async (_label, fields, rows) => {
-      mockSearchWorks.mockResolvedValue(
-        makeSearchResult({ totalResults: 5000, items: makeItems(200) }),
-      );
-
-      const result = await runToolContract(searchWorksTool, {
-        query: 'test',
-        fields,
-        rows,
-      } as never);
-
-      expect(mockSearchWorks).toHaveBeenCalledWith(
-        expect.objectContaining({ rows: 200 }),
-        expect.anything(),
-      );
-      expect((result.structuredContent as { works: unknown[] }).works).toHaveLength(200);
-      const notice = `rows ${rows} is above the per-call cap of 200, so 200 was applied. ${OPT_IN_TIER} Pass offset=200 for the next page — the offset after the 200 records returned, not after the ${rows} requested.`;
-      expect((result.structuredContent as { notice?: string }).notice).toBe(notice);
-      expect(renderedText(contentText(result.content))).toContain(notice);
-    },
-  );
-
-  it.each([
-    ['funder', ['funder']],
-    ['license and link', ['DOI', 'license', 'link']],
-  ])('passes rows 200 through untouched once the selection includes %s', async (_label, fields) => {
-    mockSearchWorks.mockResolvedValue(
-      makeSearchResult({ totalResults: 5000, items: makeItems(200) }),
-    );
-
-    const result = await runToolContract(searchWorksTool, {
-      query: 'test',
-      fields,
-      rows: 200,
-    } as never);
-
-    expect(mockSearchWorks).toHaveBeenCalledWith(
-      expect.objectContaining({ rows: 200 }),
-      expect.anything(),
-    );
-    expect((result.structuredContent as { notice?: string }).notice).toBeUndefined();
-  });
-
-  it('fits a 200-capped page into the offset window, naming the cap and the window once', async () => {
-    mockSearchWorks.mockResolvedValue(
-      makeSearchResult({ totalResults: 50_000, items: makeItems(100, 9900) }),
-    );
-
-    const result = await runToolContract(searchWorksTool, {
-      query: 'test',
-      fields: ['DOI', 'license'],
-      offset: 9900,
-      rows: 500,
-    });
-
-    expect(mockSearchWorks).toHaveBeenCalledWith(
-      expect.objectContaining({ offset: 9900, rows: 100 }),
-      expect.anything(),
-    );
-    expect((result.structuredContent as { notice?: string }).notice).toBe(
-      `rows 500 is above the per-call cap of 200, and offset 9900 + 200 would pass the ~10000 limit Crossref puts on offset + rows, so 100 was applied — ${ROUTE}`,
-    );
-  });
+  const light = selectable.filter((name) => name !== 'abstract' && name !== 'assertion');
 
   it.each([
     ['DOI and title', ['DOI', 'title']],
     ['DOI and update-to', ['DOI', 'update-to']],
     ['DOI alone', ['DOI']],
-    ['every field but abstract, author, funder, license, and link', light],
+    ['DOI, title, and author', ['DOI', 'title', 'author']],
+    ['DOI, title, and funder', ['DOI', 'title', 'funder']],
+    ['DOI, title, license, and link', ['DOI', 'title', 'license', 'link']],
+    ['DOI, title, and clinical-trial-number', ['DOI', 'title', 'clinical-trial-number']],
+    ['DOI, title, and relation', ['DOI', 'title', 'relation']],
+    ['every field but abstract and assertion', light],
   ])('returns 1000 works and no clamp notice at rows 1000 for %s', async (_label, fields) => {
     mockSearchWorks.mockResolvedValue(
       makeSearchResult({ totalResults: 5000, items: makeItems(1000) }),
@@ -1000,8 +966,8 @@ describe('searchWorksTool rows cap by selection', () => {
 
   it.each([
     ['abstract', ['DOI', 'abstract']],
-    ['author', ['DOI', 'author']],
-    ['both', ['author', 'abstract', 'title']],
+    ['assertion', ['DOI', 'assertion']],
+    ['both', ['assertion', 'abstract', 'title']],
   ])('passes rows 500 through untouched once the selection includes %s', async (_label, fields) => {
     mockSearchWorks.mockResolvedValue(
       makeSearchResult({ totalResults: 5000, items: makeItems(500) }),
@@ -1022,8 +988,10 @@ describe('searchWorksTool rows cap by selection', () => {
 
   it.each([
     ['abstract', ['DOI', 'abstract'], 501],
-    ['author', ['DOI', 'author'], 1000],
-    ['both', ['author', 'abstract', 'title'], 750],
+    ['assertion', ['DOI', 'title', 'assertion'], 1000],
+    ['both', ['assertion', 'abstract', 'title'], 750],
+    ['abstract beside author and funder', ['author', 'abstract', 'funder'], 1000],
+    ['every field', selectable, 1000],
   ])(
     'clamps rows at 500 once the selection includes %s, naming the 1000 route',
     async (_label, fields, rows) => {
@@ -1041,7 +1009,7 @@ describe('searchWorksTool rows cap by selection', () => {
         expect.objectContaining({ rows: 500 }),
         expect.anything(),
       );
-      const notice = `rows ${rows} is above the per-call cap of 500, so 500 was applied. ${HEAVY_TIER} Pass offset=500 for the next page — the offset after the 500 records returned, not after the ${rows} requested.`;
+      const notice = `rows ${rows} is above the per-call cap of 500, so 500 was applied. ${FREE_TEXT_TIER} Pass offset=500 for the next page — the offset after the 500 records returned, not after the ${rows} requested.`;
       expect((result.structuredContent as { notice?: string }).notice).toBe(notice);
       expect(renderedText(contentText(result.content))).toContain(notice);
     },
@@ -1067,21 +1035,24 @@ describe('searchWorksTool rows cap by selection', () => {
   });
 
   it.each([
-    [9200, 800],
-    [9500, 500],
+    [9200, 800, ['DOI', 'update-to']],
+    [9400, 600, ['DOI', 'title', 'author']],
+    [9400, 600, ['DOI', 'funder']],
+    [9500, 500, ['DOI', 'update-to']],
+    [9999, 1, ['DOI', 'title', 'author']],
   ])(
-    'fits a light page at offset %i + rows 1000 into the offset window as %i works, naming the cursor route',
-    async (offset, applied) => {
+    'fits a light page at offset %i + rows 1000 into the offset window as %i works for %j, naming the cursor route',
+    async (offset, applied, fields) => {
       mockSearchWorks.mockResolvedValue(
         makeSearchResult({ totalResults: 50_000, items: makeItems(applied, offset) }),
       );
 
       const result = await runToolContract(searchWorksTool, {
         query: 'test',
-        fields: ['DOI', 'update-to'],
+        fields,
         offset,
         rows: 1000,
-      });
+      } as never);
 
       expect(result.isError).toBeFalsy();
       expect(mockSearchWorks).toHaveBeenCalledWith(
@@ -1101,13 +1072,9 @@ describe('searchWorksTool rows cap by selection', () => {
     };
     const { description } = schema.properties.rows;
     expect(description).toContain(
-      '0–500 per call when fields names abstract or author, or is omitted or empty, which selects every field but funder, license, and link',
+      '0–500 per call when fields names abstract or assertion, or is omitted or empty, which selects abstract; 0–1000 for every other selection.',
     );
-    expect(description).toContain(
-      '0–200 when fields names funder, license, or link, whatever else it names',
-    );
-    expect(description).toContain('0–1000 when fields names none of those five');
-    expect(description).not.toContain('600');
+    expect(description).not.toContain('200');
   });
 
   it('clamps light-tier rows above 1000 to 1000 without heavy-tier advice and keeps offset continuation', async () => {
@@ -1130,7 +1097,7 @@ describe('searchWorksTool rows cap by selection', () => {
       'rows 1500 is above the per-call cap of 1000, so 1000 was applied. Pass offset=1000 for the next page — the offset after the 1000 records returned, not after the 1500 requested.';
     expect((result.structuredContent as { notice?: string }).notice).toBe(notice);
     expect((result.structuredContent as { notice?: string }).notice).not.toContain(
-      'abstract or author',
+      'abstract or assertion',
     );
     expect(renderedText(contentText(result.content))).toContain(notice);
   });
@@ -1164,33 +1131,44 @@ describe('searchWorksTool rows cap by selection', () => {
       '@/mcp-server/tools/definitions/search-works.tool.js'
     );
 
-    // Default / heavy tier (cap 500) rejects 501
-    const heavyOver = await runToolContract(strictSearchWorks, { query: 'test', rows: 501 });
-    expect(heavyOver.isError).toBe(true);
-    const heavyErr = (
-      heavyOver.structuredContent as {
-        error?: { code?: number; message?: string; data?: { reason?: string; issues?: unknown[] } };
-      }
-    ).error;
-    expect(heavyErr?.code).toBe(JsonRpcErrorCode.InvalidParams);
-    expect(heavyErr?.data?.reason).toBe('invalid_arguments');
-    expect(heavyErr?.message).toContain('<=500');
+    // The 500 tier rejects 501: selected by default, or by name through the select alias
+    for (const extra of [{}, { fields: [] }, { select: ['DOI', 'assertion'] }]) {
+      const over = await runToolContract(strictSearchWorks, {
+        query: 'test',
+        rows: 501,
+        ...extra,
+      } as never);
+      expect(over.isError).toBe(true);
+      const error = (
+        over.structuredContent as {
+          error?: { code?: number; message?: string; data?: { reason?: string } };
+        }
+      ).error;
+      expect(error?.code).toBe(JsonRpcErrorCode.InvalidParams);
+      expect(error?.data?.reason).toBe('invalid_arguments');
+      expect(error?.message).toContain('<=500');
+    }
+    expect(strictSearchWorks.input.safeParse({ query: 'test', rows: 500 }).success).toBe(true);
 
-    // Opt-in tier (cap 200) via select alias rejects 250
-    const optInOver = await runToolContract(strictSearchWorks, {
-      query: 'test',
-      select: ['funder'],
-      rows: 250,
-    } as never);
-    expect(optInOver.isError).toBe(true);
-    const optInErr = (
-      optInOver.structuredContent as {
-        error?: { code?: number; message?: string; data?: { reason?: string } };
-      }
-    ).error;
-    expect(optInErr?.code).toBe(JsonRpcErrorCode.InvalidParams);
-    expect(optInErr?.data?.reason).toBe('invalid_arguments');
-    expect(optInErr?.message).toContain('<=200');
+    // The 1000 tier takes author and the funder, license, and link lists
+    expect(
+      strictSearchWorks.input.safeParse({
+        query: 'test',
+        fields: ['DOI', 'author', 'funder', 'license', 'link'],
+        rows: 1000,
+      }).success,
+    ).toBe(true);
+
+    // funderLimit is rejected above its cap, and taken at it
+    const funderOver = strictSearchWorks.input.safeParse({ query: 'test', funderLimit: 501 });
+    expect(funderOver.success).toBe(false);
+    if (!funderOver.success) {
+      expect(funderOver.error.issues).toHaveLength(1);
+      expect(funderOver.error.issues[0]?.message).toContain('<=500');
+    }
+    expect(strictSearchWorks.input.safeParse({ query: 'test', funderLimit: 500 }).success).toBe(
+      true,
+    );
 
     // Above 1000 emits ONE <=1000 issue, never a duplicate from superRefine
     const overCeiling = strictSearchWorks.input.safeParse({ query: 'test', rows: 1001 });
@@ -1289,7 +1267,7 @@ describe('searchWorksTool untitled grant rows', () => {
 
     const notice = [
       'Author lists were capped at 25 per work — 1 of the 2 works on this page carries more authors than are shown. Each work reports its full deposited total as authorCount; call crossref_get_work with that work doi to page its whole author list, or raise authorLimit to widen the cap here.',
-      'Funder lists were capped at 25 per work — 1 of the 2 works on this page carries more funders than are shown. Each work reports its full deposited total as funderCount; call crossref_get_work with that work doi for its whole funder list.',
+      'Funder lists were capped at 25 per work — 1 of the 2 works on this page carries more funders than are shown. Each work reports its full deposited total as funderCount; call crossref_get_work with that work doi for its whole funder list, or raise funderLimit to widen the cap here.',
       GRANT_TITLE_NOTICE,
     ].join(' ');
     expect((result.structuredContent as { notice?: string }).notice).toBe(notice);
@@ -1456,6 +1434,22 @@ describe('searchWorksTool offset window', () => {
       return makeSearchResult({ totalResults: TOTAL, items: makeItems(opts.rows, offset) });
     });
   });
+
+  /** Crossref refuses a cursor beside these sorts, so the walk the notice names needs another. */
+  it.each([
+    ['published', [9950, 100]],
+    ['published-print', [9950, 100]],
+    ['published-online', [9500, 1000]],
+  ] as const)(
+    'names a sort a cursor walk takes, on a page sorted by %s',
+    async (sort, [offset, rows]) => {
+      const result = await runToolContract(searchWorksTool, { query: 'test', offset, rows, sort });
+
+      expect((result.structuredContent as { notice: string }).notice).toContain(
+        'walk the list with cursor="*" and sort="created" (a cursor cannot walk a publication-date sort) and chain nextCursor',
+      );
+    },
+  );
 
   it.each(WINDOW)(
     'offset %i + rows %i → %s records (notice: %s; 0.5.0: %s)',
@@ -1698,6 +1692,74 @@ describe('searchWorksTool cursor walk order', () => {
   });
 });
 
+/** What the tool's text tells a caller, where a wrong word costs a call or a wrong count. */
+describe('searchWorksTool descriptions', () => {
+  const { properties } = z.toJSONSchema(searchWorksTool.input, { io: 'input' }) as unknown as {
+    properties: Record<string, { description: string }>;
+  };
+  const text = (input: string) => properties[input]?.description ?? '';
+
+  /**
+   * Crossref takes one sort key and moves records that tie on it between requests: ten offset
+   * pages of 20 under `sort=created` read 175 to 199 distinct works of 200.
+   */
+  it('names a cursor walk by created as the complete route, and no offset walk', () => {
+    for (const input of ['sort', 'offset']) {
+      expect(text(input), input).toMatch(/repeat or skip/);
+      expect(text(input), input).toContain('cursor="*" with sort="created"');
+    }
+    expect(searchWorksTool.description).toContain('cursor="*" with sort="created"');
+    const every = [searchWorksTool.description, ...Object.keys(properties).map(text)].join('\n');
+    expect(every).not.toMatch(/order:"asc"|holds the order/);
+  });
+
+  it('states no record count and no upstream sort name', () => {
+    expect(searchWorksTool.description).not.toMatch(/\d+M\b|million/);
+    expect(text('sort')).not.toContain('sent as');
+  });
+
+  it('says what a category-name facet counts, and that its filter matches nothing', () => {
+    expect(text('facets')).toContain(
+      'category-name counts only works registered through 2024, and the category-name filter matches nothing.',
+    );
+  });
+
+  it('says how each filter with a rule of its own matches', () => {
+    for (const rule of [
+      'A comma ends a value and starts the next filter, so no value can contain one; to match either of two values, repeat the key right after the comma: {"type":"journal-article,type:book"}.',
+      'container-title and group-title match the whole title exactly, letter case included; for a journal title matched loosely, filter on issn or pass queryContainerTitle.',
+      'One call holds 100 DOIs in a doi filter, or 70 in the long 10.1002/(sici)… form.',
+      'A from-…-date or until-…-date bound takes a date or a UTC time (2025-06-01T10:00:00Z, the form created and deposited come back in).',
+      'funder matches only works that name the funder by its Funder Registry ID.',
+      'has-funder-ror-id "true"',
+      'An aliased DOI matches no row in a doi filter; crossref_get_work resolves it to its prime record.',
+      'from-approved-date and until-approved-date',
+    ]) {
+      expect(text('filter')).toContain(rule);
+    }
+  });
+
+  /** Every camelCase word in the text is an input of this tool or a field it returns. */
+  it('names only inputs and fields that exist', () => {
+    const known = new Set<string>();
+    const collect = (node: unknown): void => {
+      if (node === null || typeof node !== 'object') return;
+      for (const [key, value] of Object.entries(node)) {
+        if (key === 'properties') for (const name of Object.keys(value)) known.add(name);
+        collect(value);
+      }
+    };
+    collect(properties);
+    for (const name of Object.keys(properties)) known.add(name);
+    collect(z.toJSONSchema(wireSchema, { io: 'output' }));
+
+    const every = [searchWorksTool.description, ...Object.keys(properties).map(text)].join(' ');
+    const named = new Set(every.match(/\b[a-z]+(?:[A-Z][a-z]+)+\b/g));
+    expect(named.size).toBeGreaterThan(20);
+    expect([...named].filter((name) => !known.has(name))).toEqual([]);
+  });
+});
+
 /** The live `/works/10.1016/S0140-6736(20)31180-6` record — 7 `updated-by`, 4 `update-to`. */
 function lancetRecord(): Record<string, unknown> {
   const file = new URL('../fixtures/works/10.1016_s0140-6736_20_31180-6.json', import.meta.url);
@@ -1800,7 +1862,7 @@ describe('searchWorksTool update notices', () => {
         },
       ],
     });
-    const html = new HtmlRenderer().render(new Parser().parse(blockText(blocks[0])));
+    const html = commonmark(blockText(blocks[0]));
 
     expect(html).toContain('<li>10.1000/notice — retraction (publisher)</li>');
     expect(html).toContain('<li>10.1000/a — retraction (publisher)</li>');

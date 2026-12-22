@@ -10,6 +10,7 @@
 
 import { createFetchMock, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderedText } from '../helpers/content.js';
 import {
   entityList,
   occurrences,
@@ -325,11 +326,11 @@ describe('crossref_search_funders blank inputs', () => {
   it('searches by name when funder_doi is blank', async () => {
     const result = await runToolContract(searchFundersTool, {
       funder_doi: '',
-      query: 'Wellcome',
+      query: 'Wellcome Trust',
       rows: 1,
     });
 
-    expect(sent()).toEqual({ path: '/funders', params: { query: 'Wellcome', rows: '1' } });
+    expect(sent()).toEqual({ path: '/funders', params: { query: 'Wellcome Trust', rows: '1' } });
     expect(noticeOf(result)).toBeUndefined();
   });
 
@@ -345,6 +346,109 @@ describe('crossref_search_funders blank inputs', () => {
 
     const notice = expectBlankNotice(result);
     expect(notice).toContain('Offset 50000 is past the end');
+  });
+});
+
+/** A query with nothing in it that a title or name could match. */
+describe.each([
+  {
+    name: 'crossref_search_journals',
+    definition: searchJournalsTool,
+    noun: 'journal',
+    byId: { issn: '0028-0836' },
+    recordRoute: /\/journals\/0028-0836$/,
+    listPath: '/journals',
+    route: 'part of the journal title as query, or an issn',
+    idIgnored: 'query was ignored because issn was set',
+  },
+  {
+    name: 'crossref_search_funders',
+    definition: searchFundersTool,
+    noun: 'funder',
+    byId: { funder_doi: '100010269' },
+    recordRoute: /\/funders\/100010269$/,
+    listPath: '/funders',
+    route: 'part of the funder name as query, or a funder_doi',
+    idIgnored: 'query was ignored because funder_doi was set',
+  },
+] as const)('a $name query with no letter or digit', (tool) => {
+  it.each([
+    '---',
+    '"',
+    '...',
+    '???',
+    '&',
+    '*',
+    '\\',
+    '😀',
+    '\u0301',
+    '\u200b',
+    ' – ',
+    '«؟»',
+    '- & -',
+  ])('refuses %j before any request', async (query) => {
+    const result = await runToolContract(tool.definition, { query });
+
+    expect(http.calls).toHaveLength(0);
+    expect(result.isError).toBe(true);
+    const message = `query "${query}" has no letter or digit, so it names no ${tool.noun}.`;
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        message,
+        data: {
+          reason: 'invalid_parameter',
+          rejected: [{ type: 'query-not-valid', value: query }],
+          recovery: { hint: expect.stringContaining(tool.route) },
+        },
+      },
+    });
+    const text = renderedText(textOf(result));
+    expect(text).toContain(message);
+    expect(text).toContain(tool.route);
+    expect(text).toContain('invalid_parameter');
+  });
+
+  it.each(['7', 'Ⅳ', '①', '自然', 'ವಿಜ್ಞಾನ', '๓', 'R&D', 'C++', '"J"'])(
+    'sends %j, which has one',
+    async (query) => {
+      const result = await runToolContract(tool.definition, { query, rows: 1 });
+
+      expect(result.isError).toBeFalsy();
+      const first = new URL(http.calls[0]?.request.url ?? '');
+      expect(first.pathname).toBe(tool.listPath);
+      expect(first.searchParams.get('query')).toBe(query);
+    },
+  );
+
+  /** Crossref indexes these three as words: 52 journal titles hold `®`, and one holds `★`. */
+  it.each(['®', '™', '★'])('sends %j, a symbol registered names hold', async (query) => {
+    const result = await runToolContract(tool.definition, { query, rows: 1 });
+
+    expect(result.isError).toBeFalsy();
+    expect(new URL(http.calls[0]?.request.url ?? '').searchParams.get('query')).toBe(query);
+  });
+
+  it('returns the record an ID names, since the query beside it is not sent', async () => {
+    http.route({ match: /\/funders\/100010269$/, respond: () => singleRecord(FUNDER) });
+
+    const result = await runToolContract(tool.definition, { ...tool.byId, query: '-' });
+
+    expect(result.isError).toBeFalsy();
+    expect(http.calls).toHaveLength(1);
+    expect(http.calls[0]?.request.url).toMatch(tool.recordRoute);
+    expect(noticeOf(result)).toContain(tool.idIgnored);
+  });
+
+  it('is reported ahead of an offset past the ceiling', async () => {
+    const result = await runToolContract(tool.definition, { query: '---', offset: 100_000 });
+
+    expect(result.structuredContent).toMatchObject({
+      error: { data: { reason: 'invalid_parameter' } },
+    });
+  });
+
+  it('is named by the query description', () => {
+    expect(tool.definition.input.shape.query.description).toContain('letter or digit');
   });
 });
 

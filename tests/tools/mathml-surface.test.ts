@@ -10,8 +10,8 @@
 
 import { readFileSync } from 'node:fs';
 import { createFetchMock, runToolContract } from '@cyanheads/mcp-ts-core/testing';
-import { HtmlRenderer, Parser } from 'commonmark';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { commonmark } from '../helpers/content.js';
 import { textOf, workList } from '../helpers/crossref-responses.js';
 
 vi.mock('@/config/server-config.js', () => ({
@@ -29,11 +29,6 @@ import { initCrossrefService } from '@/services/crossref/crossref-service.js';
 function captured(doi: string): { message: Record<string, unknown> } {
   const file = new URL(`../fixtures/mathml/${doi.replace('/', '-')}.json`, import.meta.url);
   return JSON.parse(readFileSync(file, 'utf8')) as { message: Record<string, unknown> };
-}
-
-/** What a CommonMark reader shows for a Markdown document, as HTML. */
-function commonmark(markdown: string): string {
-  return new HtmlRenderer().render(new Parser().parse(markdown));
 }
 
 const http = createFetchMock();

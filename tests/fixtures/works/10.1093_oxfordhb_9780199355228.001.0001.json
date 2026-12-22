@@ -1,0 +1,83 @@
+{
+  "status": "ok",
+  "message-type": "work",
+  "message-version": "1.0.0",
+  "message": {
+    "indexed": {
+      "date-parts": [[2026, 9, 29]],
+      "date-time": "2026-09-29T15:06:38Z",
+      "timestamp": 1790694398188,
+      "version": "4.1.0"
+    },
+    "reference-count": 0,
+    "publisher": "Oxford University Press",
+    "isbn-type": [
+      {
+        "value": "9780199355228",
+        "type": "print"
+      }
+    ],
+    "content-domain": {
+      "domain": [],
+      "crossmark-restriction": false
+    },
+    "short-container-title": [],
+    "published-print": {
+      "date-parts": [[2017, 6, 6]]
+    },
+    "abstract": "<p>The Oxford Handbook of Hegel is a comprehensive guide to the philosophy of G. W. F. Hegel, the last major thinker in the philosophical movement known as German Idealism. Beginning with chapters on his first published writings, the authors draw out Hegel’s debts to his predecessors and highlight the themes and arguments that have proven the most influential over the past two centuries. There are six chapters each on the Phenomenology of Spirit and The Science of Logic, and in-depth analyses of the Encyclopedia of Philosophical Sciences. Five chapters cover Hegel’s philosophy of law, action, and the ethical and political philosophy presented in his Philosophy of Right. Several chapters cover the many recently edited lecture series from the 1820s, bringing new clarity to Hegel’s conception of aesthetics, the philosophy of religion, and the history of philosophy. The concluding part focuses on Hegel’s legacy, from his role in the formation of Marx’s philosophy to his importance for contemporary liberal political philosophy. The Handbook includes many essays from younger scholars who have brought new perspectives and rigor to the study of Hegel’s thought. The essays are marked by close engagement with Hegel’s difficult texts and by a concern with highlighting the ongoing systematic importance of Hegel’s philosophy.</p>",
+    "DOI": "10.1093/oxfordhb/9780199355228.001.0001",
+    "type": "edited-book",
+    "created": {
+      "date-parts": [[2017, 6, 12]],
+      "date-time": "2017-06-12T08:31:55Z",
+      "timestamp": 1497256315000
+    },
+    "source": "Crossref",
+    "is-referenced-by-count": 19,
+    "title": ["The Oxford Handbook of Hegel"],
+    "prefix": "10.1093",
+    "member": "286",
+    "container-title": ["Oxford Handbooks Online"],
+    "original-title": ["The Oxford Handbook of Hegel"],
+    "language": "en",
+    "deposited": {
+      "date-parts": [[2022, 8, 2]],
+      "date-time": "2022-08-02T17:14:47Z",
+      "timestamp": 1659460487000
+    },
+    "score": 1,
+    "resource": {
+      "primary": {
+        "URL": "https://academic.oup.com/edited-volume/28104"
+      }
+    },
+    "subtitle": [],
+    "editor": [
+      {
+        "given": "Dean",
+        "family": "Moyar",
+        "sequence": "first",
+        "affiliation": [],
+        "role": [
+          {
+            "vocabulary": "crossref",
+            "role": "editor"
+          }
+        ]
+      }
+    ],
+    "short-title": [],
+    "issued": {
+      "date-parts": [[2017, 6, 6]]
+    },
+    "ISBN": ["9780199355228"],
+    "references-count": 0,
+    "URL": "https://doi.org/10.1093/oxfordhb/9780199355228.001.0001",
+    "relation": {},
+    "subject": [],
+    "published": {
+      "date-parts": [[2017, 6, 6]]
+    }
+  }
+}

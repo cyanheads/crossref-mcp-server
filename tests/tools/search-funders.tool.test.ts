@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { searchFundersTool } from '@/mcp-server/tools/definitions/search-funders.tool.js';
 import { GRANT_TITLE_NOTICE } from '@/mcp-server/tools/grant-rows.js';
 import { blockText, contentText, renderedText } from '../helpers/content.js';
+import { CALL_SCOPE, openCall } from '../helpers/mock-service.js';
 
 vi.mock('@/services/crossref/crossref-service.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/crossref/crossref-service.js')>();
@@ -26,6 +27,7 @@ const mockGetFunderWorks = vi.fn();
 
 beforeEach(() => {
   vi.mocked(getCrossrefService).mockReturnValue({
+    openCall,
     searchFunders: mockSearchFunders,
     getFunderWorks: mockGetFunderWorks,
   } as unknown as ReturnType<typeof getCrossrefService>);
@@ -72,6 +74,10 @@ function funderList(items: unknown[], totalResults = items.length) {
  * it proves a field reaches the wire — an undeclared key is stripped here, silently.
  */
 const wireSchema = searchFundersTool.output.extend(searchFundersTool.enrichment!);
+
+/** What a works page requested with a `works_offset` above 0 says, short of the ceiling. */
+const OFFSET_WALK =
+  'Offset pages can repeat or skip works that share a publication date; works_cursor="*" reads the whole list without repeats, newest registered first.';
 
 describe('searchFundersTool', () => {
   it('returns funder records for a name query', async () => {
@@ -135,6 +141,7 @@ describe('searchFundersTool', () => {
     expect(mockSearchFunders).toHaveBeenCalledWith(
       expect.objectContaining({ funderDoi: '10.13039/100000001' }),
       expect.anything(),
+      CALL_SCOPE,
     );
     expect(result.funders[0]?.id).toBe('100000001');
   });
@@ -206,6 +213,7 @@ describe('searchFundersTool', () => {
       '501100002860',
       expect.anything(),
       expect.anything(),
+      CALL_SCOPE,
     );
     expect(enrichment.fundedWorksTotal).toBe(965);
   });
@@ -334,6 +342,7 @@ describe('searchFundersTool', () => {
       '10.13039/100000999',
       expect.objectContaining({ rows: expect.any(Number) }),
       expect.anything(),
+      CALL_SCOPE,
     );
     expect(result.fundedWorks).toHaveLength(0);
   });
@@ -437,6 +446,7 @@ describe('searchFundersTool', () => {
     expect(mockSearchFunders).toHaveBeenCalledWith(
       expect.objectContaining({ funderDoi: '100000001' }),
       expect.anything(),
+      CALL_SCOPE,
     );
     expect(result.funders[0]?.name).toBe('National Science Foundation');
   });
@@ -452,6 +462,41 @@ describe('searchFundersTool', () => {
     ).toThrow();
   });
 
+  /** Which forms read as one ID is `doi-input.ts`; these show this input goes through it. */
+  it.each([
+    [' 100000001 ', '100000001'],
+    ['<https://doi.org/10.13039/100000001>', '10.13039/100000001'],
+    ['DOI: 10.13039/100000001', '10.13039/100000001'],
+    ['www.doi.org/10.13039%2F100000001', '10.13039/100000001'],
+    ['https://doi.org/10.13039/100000001', '10.13039/100000001'],
+  ])('looks %j up as %s', async (funder_doi, funderDoi) => {
+    mockSearchFunders.mockResolvedValue(funderList([RAW_FUNDER]));
+
+    const result = await runToolContract(searchFundersTool, { funder_doi });
+
+    expect(result.isError, contentText(result.content)).toBeFalsy();
+    expect(mockSearchFunders).toHaveBeenCalledWith(
+      expect.objectContaining({ funderDoi }),
+      expect.anything(),
+      CALL_SCOPE,
+    );
+  });
+
+  it('names the ID it looked up when the registry has none', async () => {
+    mockSearchFunders.mockRejectedValue(new McpError(JsonRpcErrorCode.NotFound, 'Not found'));
+
+    const result = await runToolContract(searchFundersTool, {
+      funder_doi: '(https://doi.org/10.13039/999)',
+    });
+
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        message: 'No funder found for DOI: 10.13039/999',
+        data: { reason: 'funder_not_found', funderDoi: '10.13039/999' },
+      },
+    });
+  });
+
   describe('paging', () => {
     it('threads offset to the funder search and hands back the next page offset', async () => {
       const ctx = createMockContext({ errors: searchFundersTool.errors });
@@ -463,6 +508,7 @@ describe('searchFundersTool', () => {
       expect(mockSearchFunders).toHaveBeenCalledWith(
         expect.objectContaining({ offset: 2, rows: 2 }),
         expect.anything(),
+        CALL_SCOPE,
       );
       const wire = wireSchema.parse({ ...result, ...getEnrichment(ctx) });
       expect(wire.fundersTotal).toBe(2252);
@@ -533,6 +579,7 @@ describe('searchFundersTool', () => {
         '100000001',
         { rows: 2, offset: 20 },
         expect.anything(),
+        CALL_SCOPE,
       );
       const wire = wireSchema.parse({ ...result, ...getEnrichment(ctx) });
       expect(wire.fundedWorksTotal).toBe(559017);
@@ -615,6 +662,7 @@ describe('searchFundersTool', () => {
         '100000001',
         { rows: 2, cursor: '*' },
         expect.anything(),
+        CALL_SCOPE,
       );
       const wire = wireSchema.parse({ ...result, ...getEnrichment(ctx) });
       expect(wire.fundedWorksTotal).toBe(559033);
@@ -649,6 +697,7 @@ describe('searchFundersTool', () => {
         '100000001',
         { rows: 2, offset: 0 },
         expect.anything(),
+        CALL_SCOPE,
       );
       const wire = wireSchema.parse({ ...result, ...getEnrichment(ctx) });
       expect(wire.nextWorksOffset).toBe(2);
@@ -694,6 +743,7 @@ describe('searchFundersTool', () => {
         '100000001',
         { rows: 2, cursor: 'page-two-token' },
         expect.anything(),
+        CALL_SCOPE,
       );
       const wire = wireSchema.parse({ ...result, ...getEnrichment(ctx) });
       expect(wire.nextWorksCursor).toBe('page-three-token');
@@ -811,6 +861,7 @@ describe('searchFundersTool', () => {
       expect(mockSearchFunders).toHaveBeenCalledWith(
         expect.objectContaining({ offset: 99_995, rows: 5 }),
         expect.anything(),
+        CALL_SCOPE,
       );
 
       mockSearchFunders.mockClear();
@@ -838,6 +889,7 @@ describe('searchFundersTool', () => {
         '100000001',
         { rows: 5, offset: 9_995 },
         expect.anything(),
+        CALL_SCOPE,
       );
 
       mockSearchFunders.mockClear();
@@ -1062,6 +1114,7 @@ describe('searchFundersTool rows at the page maximum', () => {
     expect(mockSearchFunders).toHaveBeenCalledWith(
       expect.objectContaining({ rows: 1000, offset: 40 }),
       expect.anything(),
+      CALL_SCOPE,
     );
     expect(result.structuredContent).toMatchObject({ funderCount: 1000, nextOffset: 1040 });
     expect((result.structuredContent as { notice?: string }).notice).toBeUndefined();
@@ -1083,9 +1136,9 @@ describe('searchFundersTool rows at the page maximum', () => {
       '100000001',
       { rows: 1000, offset: 200 },
       expect.anything(),
+      CALL_SCOPE,
     );
-    expect(result.structuredContent).toMatchObject({ nextWorksOffset: 1200 });
-    expect((result.structuredContent as { notice?: string }).notice).toBeUndefined();
+    expect(result.structuredContent).toMatchObject({ nextWorksOffset: 1200, notice: OFFSET_WALK });
   });
 
   it('reaches works_offset 9000 + rows 1000, the last full page offset paging allows', async () => {
@@ -1104,6 +1157,7 @@ describe('searchFundersTool rows at the page maximum', () => {
       '100000001',
       { rows: 1000, offset: 9000 },
       expect.anything(),
+      CALL_SCOPE,
     );
     expect((result.structuredContent as { notice?: string }).notice).toBe(
       'This is the last works page reachable by works_offset — Crossref caps works_offset + rows at 10000 on a funded-works list and 250000 works exist. Re-run with works_cursor="*" and chain nextWorksCursor to read the whole list; the walk restarts at the most recently registered work and runs by registration date, not publication date.',
@@ -1126,6 +1180,7 @@ describe('searchFundersTool rows at the page maximum', () => {
       '100000001',
       { rows: 950, offset: 9050 },
       expect.anything(),
+      CALL_SCOPE,
     );
     expect((result.structuredContent as { notice?: string }).notice).toBe(
       'works_offset 9050 + rows 1000 would pass the 10000 ceiling Crossref puts on works_offset + rows on a funded-works list, so 950 was applied — the last works page reachable by works_offset, and 250000 works exist. Re-run with works_cursor="*" and chain nextWorksCursor to read the whole list; the walk restarts at the most recently registered work and runs by registration date, not publication date.',
@@ -1163,6 +1218,7 @@ describe('searchFundersTool offset-ceiling recipes', () => {
       '100000001',
       { rows: 50, offset: 9950 },
       expect.anything(),
+      CALL_SCOPE,
     );
     const notice =
       'works_offset 9950 + rows 100 would pass the 10000 ceiling Crossref puts on works_offset + rows on a funded-works list, so 50 was applied — the last works page reachable by works_offset, and 250000 works exist. Re-run with works_cursor="*" and chain nextWorksCursor to read the whole list; the walk restarts at the most recently registered work and runs by registration date, not publication date.';
@@ -1198,6 +1254,7 @@ describe('searchFundersTool offset-ceiling recipes', () => {
     expect(mockSearchFunders).toHaveBeenCalledWith(
       expect.objectContaining({ rows: 50, offset: 99_950 }),
       expect.anything(),
+      CALL_SCOPE,
     );
     expect((page.structuredContent as { notice?: string }).notice).toMatch(
       /^offset 99950 \+ rows 100 would pass the 100000 ceiling Crossref puts on offset \+ rows on funder name search, so 50 was applied — /,
@@ -1217,7 +1274,7 @@ describe('searchFundersTool offset-ceiling recipes', () => {
 
     const structured = page.structuredContent as { notice?: string; nextWorksOffset?: number };
     expect(structured.nextWorksOffset).toBe(9950);
-    expect(structured.notice).toBeUndefined();
+    expect(structured.notice).toBe(OFFSET_WALK);
 
     mockGetFunderWorks.mockResolvedValue({ totalResults: 250_000, items: works(50) });
     const next = await runToolContract(searchFundersTool, {
@@ -1231,6 +1288,7 @@ describe('searchFundersTool offset-ceiling recipes', () => {
       '100000001',
       { rows: 50, offset: 9950 },
       expect.anything(),
+      CALL_SCOPE,
     );
     expect((next.structuredContent as { fundedWorks: unknown[] }).fundedWorks).toHaveLength(50);
   });
@@ -1258,6 +1316,7 @@ describe('searchFundersTool offset-ceiling recipes', () => {
     expect(mockSearchFunders).toHaveBeenLastCalledWith(
       expect.objectContaining({ rows: 50, offset: 99_950 }),
       expect.anything(),
+      CALL_SCOPE,
     );
     expect((next.structuredContent as { funderCount?: number }).funderCount).toBe(50);
   });
@@ -1344,6 +1403,7 @@ describe('searchFundersTool offset windows', () => {
         expect(mockSearchFunders).toHaveBeenCalledWith(
           expect.objectContaining({ offset, rows: applied }),
           expect.anything(),
+          CALL_SCOPE,
         );
         expect(structured.funderCount).toBe(applied);
         if (v050 !== null) expect(applied).toBeGreaterThanOrEqual(v050);
@@ -1437,6 +1497,7 @@ describe('searchFundersTool offset windows', () => {
           '100000001',
           { rows: applied, offset: worksOffset },
           expect.anything(),
+          CALL_SCOPE,
         );
         expect(structured.fundedWorks).toHaveLength(applied);
         if (v050 !== null) expect(applied).toBeGreaterThanOrEqual(v050);
@@ -1444,7 +1505,7 @@ describe('searchFundersTool offset windows', () => {
           nextDelta === null ? undefined : CEILING + nextDelta,
         );
         const expected = {
-          none: undefined,
+          none: OFFSET_WALK,
           last: 'This is the last works page reachable by works_offset — Crossref caps works_offset + rows at 10000 on a funded-works list and 250000 works exist. Re-run with works_cursor="*" and chain nextWorksCursor to read the whole list; the walk restarts at the most recently registered work and runs by registration date, not publication date.',
           cut: `works_offset ${worksOffset} + rows ${rows} would pass the 10000 ceiling Crossref puts on works_offset + rows on a funded-works list, so ${applied} was applied — ${ROUTE}`,
           'cap+cut': `rows ${rows} is above the per-call cap of 1000, and works_offset ${worksOffset} + 1000 would pass the 10000 ceiling Crossref puts on works_offset + rows on a funded-works list, so ${applied} was applied — ${ROUTE}`,
@@ -1479,6 +1540,7 @@ describe('searchFundersTool offset windows', () => {
       expect(mockSearchFunders).toHaveBeenCalledWith(
         expect.objectContaining({ rows: 1000, offset: 0 }),
         expect.anything(),
+        CALL_SCOPE,
       );
       const clampNotice = 'rows 2000 is above the per-call cap of 1000, so 1000 was applied.';
       expect((nameRes.structuredContent as Structured).notice).toBe(clampNotice);
@@ -1499,6 +1561,7 @@ describe('searchFundersTool offset windows', () => {
         '100000001',
         { rows: 1000, offset: 0 },
         expect.anything(),
+        CALL_SCOPE,
       );
       expect((worksRes.structuredContent as Structured).notice).toBe(clampNotice);
 
@@ -1510,11 +1573,12 @@ describe('searchFundersTool offset windows', () => {
       expect(infoSpy).not.toHaveBeenCalledWith(
         'Clamped page-size input to per-call cap',
         expect.anything(),
+        CALL_SCOPE,
       );
     });
 
     /** A cut page that ends the list has nothing past it to route to. */
-    it('says only that the rows were cut when the list ends at the ceiling', async () => {
+    it('says that the rows were cut and how the page was read when the list ends at the ceiling', async () => {
       mockGetFunderWorks.mockImplementation(async (_id: string, opts: { rows: number }) => ({
         totalResults: CEILING,
         items: works(opts.rows),
@@ -1528,8 +1592,7 @@ describe('searchFundersTool offset windows', () => {
       });
 
       const structured = result.structuredContent as Structured;
-      const notice =
-        'works_offset 9950 + rows 100 would pass the 10000 ceiling Crossref puts on works_offset + rows on a funded-works list, so 50 was applied.';
+      const notice = `works_offset 9950 + rows 100 would pass the 10000 ceiling Crossref puts on works_offset + rows on a funded-works list, so 50 was applied. ${OFFSET_WALK}`;
       expect(structured.fundedWorks).toHaveLength(50);
       expect(structured.nextWorksOffset).toBeUndefined();
       expect(structured.notice).toBe(notice);
@@ -1549,11 +1612,13 @@ describe('searchFundersTool offset windows', () => {
       expect(mockSearchFunders).toHaveBeenCalledWith(
         expect.objectContaining({ query: 'National Science Foundation', rows: 1000 }),
         expect.anything(),
+        CALL_SCOPE,
       );
       expect(mockGetFunderWorks).toHaveBeenCalledWith(
         '100000001',
         { rows: 500, offset: 9500 },
         expect.anything(),
+        CALL_SCOPE,
       );
     });
 
@@ -1571,6 +1636,7 @@ describe('searchFundersTool offset windows', () => {
         '100000001',
         { rows: 1000, cursor: '*' },
         expect.anything(),
+        CALL_SCOPE,
       );
     });
   });
@@ -1688,6 +1754,47 @@ describe('searchFundersTool registry descendants', () => {
     );
     expect(searchFundersTool.description).toContain('descendants');
     expect(searchFundersTool.description).toContain('funder filter');
+  });
+
+  /**
+   * A work can name its funder by ROR and deposit no Funder Registry DOI: 10.64898/2026.09.18.26362745
+   * names the Swiss National Science Foundation that way, and neither the `funder` filter on
+   * 501100001711 nor that funder's works list matches it (as of 2026-12-21).
+   */
+  it('says every count and list leaves out works naming the funder only by ROR, and where they are', () => {
+    const funder = searchFundersTool.output.shape.funders.element.shape;
+    const descriptions = {
+      include_works: searchFundersTool.input.shape.include_works.description,
+      fundedWorks: searchFundersTool.output.shape.fundedWorks.description,
+      worksCount: funder.worksCount.description,
+      descendantWorksCount: funder.descendantWorksCount.description,
+      fundedWorksTotal: searchFundersTool.enrichment?.fundedWorksTotal?.description,
+    };
+    for (const [field, description] of Object.entries(descriptions)) {
+      expect(description, field).toContain('works that name the funder by Funder Registry ID');
+      expect(description, field).toContain('names it only by ROR is not included');
+      expect(description, field).toContain('{"ror-id": "<ROR>"}');
+      expect(description, field).toContain('funders[].ror');
+      expect(description, field).toContain('also matches author affiliations');
+    }
+  });
+
+  it('says without clamping too that an ID lookup ignores rows', async () => {
+    vi.stubEnv('CROSSREF_CLAMP_LIMITS', 'false');
+    vi.resetModules();
+    try {
+      const { searchFundersTool: strict } = await import(
+        '@/mcp-server/tools/definitions/search-funders.tool.js'
+      );
+      expect(strict.input.safeParse({ query: 'x', rows: 1001 }).success).toBe(false);
+      expect(strict.input.shape.rows.description).toContain(
+        'a funder_doi lookup without include_works returns its one funder and ignores rows',
+      );
+      expect(strict.enrichment?.notice?.description).not.toContain('per-call cap');
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 });
 
@@ -2031,7 +2138,7 @@ describe('searchFundersTool grant rows on the funded-works list', () => {
       'a funded-works row of type grant, which carries no title',
     );
     const title = searchFundersTool.output.shape.fundedWorks.unwrap().element.shape.title;
-    expect(title.description).toContain('Absent on a grant record');
+    expect(title.description).toContain('A grant deposits none');
     expect(title.description).toContain('crossref_get_work');
   });
 });

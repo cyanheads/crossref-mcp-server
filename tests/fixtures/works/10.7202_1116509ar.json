@@ -1,0 +1,258 @@
+{
+  "status": "ok",
+  "message-type": "work",
+  "message-version": "1.0.0",
+  "message": {
+    "indexed": {
+      "date-parts": [[2025, 3, 18]],
+      "date-time": "2025-03-18T04:14:27Z",
+      "timestamp": 1742271267548,
+      "version": "3.40.1"
+    },
+    "reference-count": 24,
+    "publisher": "Consortium Erudit",
+    "issue": "2",
+    "content-domain": {
+      "domain": [],
+      "crossmark-restriction": false
+    },
+    "short-container-title": [],
+    "published-print": {
+      "date-parts": [[2025]]
+    },
+    "abstract": "<jats:p>Dans cette note de recherche, les auteurs proposent quelques réflexions\n                autour du processus d’élaboration d’une carte pour le Masko Cimakanic Aski, le\n                territoire de la famille Coocoo près de la communauté Nehirowisiw de Wemotaci. Cette\n                production va à l’encontre des cartes conventionnelles du territoire qui ont été\n                produites dans une optique extractiviste. Ensemble, et à tour de rôle, les auteurs\n                discutent des objectifs, du contenu et de l’idiome graphique de cette carte, de leur\n                genèse et de la manière dont ils retravaillent les médiations de la carte entre le\n                territoire et l’observateur.</jats:p>",
+    "DOI": "10.7202/1116509ar",
+    "type": "journal-article",
+    "created": {
+      "date-parts": [[2025, 3, 17]],
+      "date-time": "2025-03-17T17:40:57Z",
+      "timestamp": 1742233257000
+    },
+    "page": "89-96",
+    "source": "Crossref",
+    "is-referenced-by-count": 0,
+    "title": [
+      "Une cartographie pour le Masko Cimakanic Aski",
+      "<i>A Map for the Masko Cimakanic Aski</i>",
+      "<i>Una cartografía para el Masko Cimakanic Aski</i>"
+    ],
+    "prefix": "10.7202",
+    "volume": "53",
+    "author": [
+      {
+        "given": "Christian",
+        "family": "Coocoo",
+        "sequence": "first",
+        "affiliation": [
+          {
+            "name": "Conseil de la Nation Atikamekw"
+          }
+        ],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "Daviken",
+        "family": "Studnicki-Gizbert",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "name": "Département d’histoire et d’études classiques, Université\n                    McGill"
+          }
+        ],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      }
+    ],
+    "member": "4194",
+    "published-online": {
+      "date-parts": [[2025, 2, 18]]
+    },
+    "reference": [
+      {
+        "key": "rb1",
+        "unstructured": "Anonyme. 1880. Concessions forestières des comtés de St-Maurice et\n                Champlain. BANQ P228, S1, P28."
+      },
+      {
+        "key": "rb2",
+        "unstructured": "Assembly of the Province of Canada. 1850. Appendix to the Ninth Volume of the\n                Journals of the Legislative Assembly of Canada. Part 2. Appendix W. Toronto :\n                Rollo Campbell Printer."
+      },
+      {
+        "key": "rb3",
+        "unstructured": "Bignell, John. 1831. To His most Excellent Majesty King William IVth, this map\n                of the provinces of Lower & Upper Canada, Nova Scotia, New Brunswick,\n                Newfoundland & Prince Edward Island, with a large section of the United\n                States. London : James Wyld."
+      },
+      {
+        "key": "rb4",
+        "unstructured": "Bignell, John. 1847. Section III [Rivière St-Maurice de la Rivière Flamand à\n                Wemontachingue]. BANQ E21, S555, SS1, SSS18, P14/5."
+      },
+      {
+        "key": "rb5",
+        "unstructured": "Bignell, John. 1848. Carnet 34: Saint-Maurice. BANQ E21, S60, SS2,\n                P34."
+      },
+      {
+        "key": "rb6",
+        "unstructured": "Bouchette, Joseph. 1829. Carnet 15 – Explorations. BANQ. E21 S60 SS3\n                PE15."
+      },
+      {
+        "key": "rb7",
+        "doi-asserted-by": "crossref",
+        "unstructured": "Bridge, Gavin. 2001. « Resource Triumphalism: Postindustrial Narratives of Primary\n                Commodity Production ». Environment and Planning A: Econony and Space\n                33(12) : 2149-2173.",
+        "DOI": "10.1068/a33190"
+      },
+      {
+        "key": "rb8",
+        "unstructured": "De La Chevrotière, A.-H. Télesphore. 1872. Carnet 62. Rivière Manouan\n                1ère exploration. BANQ E 21, S60, SS2, P62."
+      },
+      {
+        "key": "rb9",
+        "doi-asserted-by": "crossref",
+        "unstructured": "Dussart, Françoise et Sylvie Poirier. 2017. Entangled Territorialities:\n                Negotiating Indigenous Lands in Australia and Canada. Toronto : University of\n                Toronto Press.",
+        "DOI": "10.3138/9781487513764"
+      },
+      {
+        "key": "rb10",
+        "doi-asserted-by": "crossref",
+        "unstructured": "Éthier, Benoit. 2017. « Orocowewin notcimik itatchowin. Ontologie\n                politique et contemporanéité des reponsabilitiés et des droits territriaux chez les\n                Atikamekws Nehirowisiwok (Haute-Mauricie, Québec) dans le contexte des négociations\n                territoriales globales ». Thèse de doctorat, département d’anthropologie.\n                Université Laval.",
+        "DOI": "10.7202/1037517ar"
+      },
+      {
+        "key": "rb11",
+        "doi-asserted-by": "crossref",
+        "unstructured": "Éthier, Benoit. 2020. « Analyzing entangled territorialities and Indigenous use of\n                maps: Atikamekw Nihirowisiwok (Quebec, Canada) dynamics of territorial negotiations,\n                frictions, and creativity ». The Canadian Geographer 64(1): 32-48.",
+        "DOI": "10.1111/cag.12603"
+      },
+      {
+        "key": "rb12",
+        "unstructured": "Forêt ouverte. s.d. « Carte écoforestière à jour ». https://www.foretouverte.gouv.qc.ca/, consulté le 13 mars 2024."
+      },
+      {
+        "key": "rb13",
+        "unstructured": "Gagnon, Justine. 2019. « Nitshissituten. Mémoire et continuité culturelle\n                des Pessamiulnuat en territoires inondés ». Thèse de doctorat, sciences\n                géographiques, Université Laval."
+      },
+      {
+        "key": "rb14",
+        "doi-asserted-by": "crossref",
+        "unstructured": "Hetoevehotokk’e Lucchesi, Annita. 2018. « “Indians Don’t Make Maps”: Indigenous\n                Cartographic Traditions and Innovations ». American Indian Culture and Research\n                Journal 42(3) : 1-16.",
+        "DOI": "10.17953/AICRJ.42.3.LUCCHESI"
+      },
+      {
+        "key": "rb15",
+        "unstructured": "Ingold, Tim. 2000. The Perception of the Environment: Essays on Livelihood,\n                Dwelling and Skill. London : Routledge."
+      },
+      {
+        "key": "rb16",
+        "unstructured": "Legislative Assembly of the Province of Canada. 1850. Appendix to the Ninth\n                Volume of the Journals of the Legislative Assembly of the Province of Canada.\n                Part 2. Toronto : Rollo Campbell, Printer."
+      },
+      {
+        "key": "rb17",
+        "doi-asserted-by": "crossref",
+        "unstructured": "Louis, Renee Pualani et Moana Kahele. 2017. Kanaka Hawai’i cartography: Hula,\n                navigation, and oratory. Eugene : Oregon State University Press.",
+        "DOI": "10.1353/book56394"
+      },
+      {
+        "key": "rb18",
+        "unstructured": "Ministère des Terres et Forêts. 1976. Carte Forestière. 1:20 000. 31 P/12\n                N.O."
+      },
+      {
+        "key": "rb19",
+        "doi-asserted-by": "crossref",
+        "unstructured": "Morantz, Toby. 2018. « Foreword: Remembering the Algonquian Family Hunting\n                Territory Debate ». Anthropologica 60(1) : 10-20.",
+        "DOI": "10.3138/anth.60.1.t04"
+      },
+      {
+        "key": "rb20",
+        "unstructured": "Nishino, Sohei. s.d. « Diorama Map ». https://soheinishino.net/dioramamap,\n                consulté le 8 juin 2022."
+      },
+      {
+        "key": "rb21",
+        "doi-asserted-by": "crossref",
+        "unstructured": "Pearce, Margaret W. 2014. « The Last Piece is You ». Cartographic Journal\n                51(2) : 107-122.",
+        "DOI": "10.1179/1743277414Y.0000000078"
+      },
+      {
+        "key": "rb22",
+        "doi-asserted-by": "crossref",
+        "unstructured": "Pearce, Margaret W. 2021. « What shall we map next? Expressing Indigenous\n                geographies with cartographic language ». Dans Mapping the Unmappable?\n                Cartographic Explorations with Indigenous Peoples in Africa. Sous la direction\n                de Ute Dieckmann, 317-339. Bielefeld : Transcript Verlag.",
+        "DOI": "10.1515/9783839452417-011"
+      },
+      {
+        "key": "rb23",
+        "doi-asserted-by": "crossref",
+        "unstructured": "Pearce, Margaret W. et Renee Pualani Louis. 2008. « Mapping Indigenous Depth of\n                Place ». American Indian Culture and Research Journal 32(3) : 107-126.",
+        "DOI": "10.17953/aicr.32.3.n7g22w816486567j"
+      },
+      {
+        "key": "rb24",
+        "doi-asserted-by": "crossref",
+        "unstructured": "Vincent, Sylvie. 2004. « Apparent Compatibility, Real Incompatibility: Native and\n                Western Versions of History – the Innu Example ». Dans Figured Worlds:\n                Ontological Obstacles in Intercultural Relations. Sous la direction de J. R.\n                Clammer, Sylvie Poirier et Eric Schwimmer, 132-147. Toronto : University of Toronto\n                Press.",
+        "DOI": "10.3138/9781442674899-009"
+      }
+    ],
+    "container-title": ["Revue d’études autochtones"],
+    "original-title": [],
+    "language": "fr",
+    "deposited": {
+      "date-parts": [[2025, 3, 17]],
+      "date-time": "2025-03-17T17:42:57Z",
+      "timestamp": 1742233377000
+    },
+    "score": 1,
+    "resource": {
+      "primary": {
+        "URL": "https://id.erudit.org/iderudit/1116509ar"
+      }
+    },
+    "subtitle": [
+      "Témoignage de création chez les Atikamekw Nehirowisiwok",
+      "<i>Atikamekw Nehirowisiwok Creative\n                Testimony</i>",
+      "<i>Testimonio de la creación entre los Atikamekw\n                Nehirowisiwok</i>"
+    ],
+    "translator": [
+      {
+        "given": "Lucie",
+        "family": "Mayer",
+        "sequence": "additional",
+        "affiliation": [],
+        "role": [
+          {
+            "role": "translator",
+            "vocabulary": "crossref"
+          }
+        ]
+      }
+    ],
+    "short-title": [],
+    "issued": {
+      "date-parts": [[2025]]
+    },
+    "references-count": 24,
+    "journal-issue": {
+      "issue": "2"
+    },
+    "URL": "https://doi.org/10.7202/1116509ar",
+    "relation": {},
+    "ISSN": ["2564-4955", "2564-4947"],
+    "issn-type": [
+      {
+        "value": "2564-4955",
+        "type": "electronic"
+      },
+      {
+        "value": "2564-4947",
+        "type": "print"
+      }
+    ],
+    "subject": [],
+    "published": {
+      "date-parts": [[2025]]
+    }
+  }
+}

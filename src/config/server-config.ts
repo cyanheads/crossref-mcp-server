@@ -1,7 +1,7 @@
 /**
  * @fileoverview Server-specific configuration for crossref-mcp-server.
- * Parses CROSSREF_MAILTO, CROSSREF_BASE_URL, CROSSREF_TIMEOUT_MS, and CROSSREF_CLAMP_LIMITS
- * from the environment.
+ * Parses CROSSREF_MAILTO, CROSSREF_BASE_URL, CROSSREF_TIMEOUT_MS, CROSSREF_CLAMP_LIMITS, and
+ * CROSSREF_NORMALIZE_INPUTS from the environment.
  * @module config/server-config
  */
 
@@ -25,7 +25,13 @@ const ServerConfigSchema = z.object({
     .stringbool()
     .default(true)
     .describe(
-      'Clamp oversized page-size inputs (rows, authorLimit, limit) to their per-call caps with a notice instead of rejecting them at schema validation',
+      'Clamp oversized page-size inputs (rows, authorLimit, funderLimit, limit, and the length of dois) to their per-call caps with a notice instead of rejecting them at schema validation',
+    ),
+  normalizeInputs: z
+    .stringbool()
+    .default(true)
+    .describe(
+      'Accept a DOI or funder DOI in the form it was pasted (padded, labeled "DOI: ", bracketed or quoted, a doi.org link without its scheme or on www.doi.org, or with its slash percent-encoded) instead of rejecting it at schema validation',
     ),
 });
 
@@ -39,6 +45,7 @@ export function getServerConfig(): ServerConfig {
     baseUrl: 'CROSSREF_BASE_URL',
     timeoutMs: 'CROSSREF_TIMEOUT_MS',
     clampLimits: 'CROSSREF_CLAMP_LIMITS',
+    normalizeInputs: 'CROSSREF_NORMALIZE_INPUTS',
   });
   return _config;
 }

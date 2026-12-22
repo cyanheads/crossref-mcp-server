@@ -8,6 +8,7 @@ import { type Node, Parser } from 'commonmark';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { searchJournalsTool } from '@/mcp-server/tools/definitions/search-journals.tool.js';
 import { blockText, contentText, renderedText } from '../helpers/content.js';
+import { CALL_SCOPE, openCall } from '../helpers/mock-service.js';
 
 vi.mock('@/services/crossref/crossref-service.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/crossref/crossref-service.js')>();
@@ -25,6 +26,7 @@ const mockGetJournalWorks = vi.fn();
 
 beforeEach(() => {
   vi.mocked(getCrossrefService).mockReturnValue({
+    openCall,
     searchJournals: mockSearchJournals,
     getJournalWorks: mockGetJournalWorks,
   } as unknown as ReturnType<typeof getCrossrefService>);
@@ -37,7 +39,6 @@ const RAW_JOURNAL = {
   'ISSN-L': '0028-0836',
   ISSN: ['0028-0836', '1476-4687'],
   publisher: 'Springer Nature',
-  subjects: [{ name: 'Multidisciplinary', ASJC: 1000 }],
   counts: { 'total-dois': 90000 },
 };
 
@@ -51,6 +52,10 @@ function journalList(items: unknown[], totalResults = items.length) {
  * it proves a field reaches the wire — an undeclared key is stripped here, silently.
  */
 const wireSchema = searchJournalsTool.output.extend(searchJournalsTool.enrichment!);
+
+/** What a works page requested with a `works_offset` above 0 says, short of the ceiling. */
+const OFFSET_WALK =
+  'Offset pages can repeat or skip works that share a publication date; works_cursor="*" reads the whole list without repeats, newest registered first.';
 
 describe('searchJournalsTool', () => {
   it('returns journal records for a title query', async () => {
@@ -111,6 +116,7 @@ describe('searchJournalsTool', () => {
     expect(mockSearchJournals).toHaveBeenCalledWith(
       expect.objectContaining({ issn: '0028-0836' }),
       expect.anything(),
+      CALL_SCOPE,
     );
     expect(result.journals[0]?.issnL).toBe('0028-0836');
   });
@@ -164,7 +170,7 @@ describe('searchJournalsTool', () => {
     expect(result.journals).toHaveLength(2);
   });
 
-  it('handles sparse journal record — no subjects, no counts', async () => {
+  it('handles sparse journal record — no counts', async () => {
     const ctx = createMockContext({ errors: searchJournalsTool.errors });
     mockSearchJournals.mockResolvedValue(
       journalList([{ title: 'Sparse Journal', 'ISSN-L': '1234-5678' }]),
@@ -174,7 +180,6 @@ describe('searchJournalsTool', () => {
     const result = await searchJournalsTool.handler(input, ctx);
 
     expect(result.journals[0]?.title).toBe('Sparse Journal');
-    expect(result.journals[0]?.subjects).toBeUndefined();
     expect(result.journals[0]?.totalDois).toBeUndefined();
   });
 
@@ -337,6 +342,7 @@ describe('searchJournalsTool', () => {
         BMJ.ISSN,
         { rows: 1, offset: 0 },
         expect.anything(),
+        CALL_SCOPE,
       );
       expect(result.structuredContent).toMatchObject({
         worksTotal: 456306,
@@ -361,6 +367,7 @@ describe('searchJournalsTool', () => {
         BMJ.ISSN,
         { rows: 10, cursor: '*' },
         expect.anything(),
+        CALL_SCOPE,
       );
       expect(getEnrichment(ctx).worksTotal).toBe(456306);
     });
@@ -379,7 +386,6 @@ describe('searchJournalsTool', () => {
           ...RAW_JOURNAL,
           title: 'Ecology &amp; Evolution',
           publisher: 'Wiley &amp; Sons',
-          subjects: [{ name: 'Ecology, Evolution, Behavior &amp; Systematics' }],
         },
       ]),
     );
@@ -396,9 +402,6 @@ describe('searchJournalsTool', () => {
 
     expect(result.journals[0]?.title).toBe('Ecology & Evolution');
     expect(result.journals[0]?.publisher).toBe('Wiley & Sons');
-    expect(result.journals[0]?.subjects?.[0]?.name).toBe(
-      'Ecology, Evolution, Behavior & Systematics',
-    );
     expect(result.recentWorks?.[0]?.title).toBe('In vivo biosensing');
   });
 
@@ -410,7 +413,6 @@ describe('searchJournalsTool', () => {
           issnL: '0028-0836',
           issn: ['0028-0836', '1476-4687'],
           publisher: 'Springer Nature',
-          subjects: [{ name: 'Multidisciplinary' }],
           totalDois: 90000,
         },
       ],
@@ -474,6 +476,7 @@ describe('searchJournalsTool', () => {
       expect(mockSearchJournals).toHaveBeenCalledWith(
         expect.objectContaining({ offset: 2, rows: 2 }),
         expect.anything(),
+        CALL_SCOPE,
       );
       const wire = wireSchema.parse({ ...result, ...getEnrichment(ctx) });
       expect(wire.journalsTotal).toBe(223);
@@ -544,6 +547,7 @@ describe('searchJournalsTool', () => {
         RAW_JOURNAL.ISSN,
         { rows: 2, offset: 20 },
         expect.anything(),
+        CALL_SCOPE,
       );
       const wire = wireSchema.parse({ ...result, ...getEnrichment(ctx) });
       expect(wire.worksTotal).toBe(446507);
@@ -628,6 +632,7 @@ describe('searchJournalsTool', () => {
         RAW_JOURNAL.ISSN,
         { rows: 2, cursor: '*' },
         expect.anything(),
+        CALL_SCOPE,
       );
       const wire = wireSchema.parse({ ...result, ...getEnrichment(ctx) });
       expect(wire.worksTotal).toBe(446507);
@@ -662,6 +667,7 @@ describe('searchJournalsTool', () => {
         RAW_JOURNAL.ISSN,
         { rows: 2, offset: 0 },
         expect.anything(),
+        CALL_SCOPE,
       );
       const wire = wireSchema.parse({ ...result, ...getEnrichment(ctx) });
       expect(wire.nextWorksOffset).toBe(2);
@@ -707,6 +713,7 @@ describe('searchJournalsTool', () => {
         RAW_JOURNAL.ISSN,
         { rows: 2, cursor: 'page-two-token' },
         expect.anything(),
+        CALL_SCOPE,
       );
       const wire = wireSchema.parse({ ...result, ...getEnrichment(ctx) });
       expect(wire.nextWorksCursor).toBe('page-three-token');
@@ -820,6 +827,7 @@ describe('searchJournalsTool', () => {
       expect(mockSearchJournals).toHaveBeenCalledWith(
         expect.objectContaining({ offset: 99_995, rows: 5 }),
         expect.anything(),
+        CALL_SCOPE,
       );
 
       mockSearchJournals.mockClear();
@@ -855,6 +863,7 @@ describe('searchJournalsTool', () => {
         RAW_JOURNAL.ISSN,
         { rows: 5, offset: 9_995 },
         expect.anything(),
+        CALL_SCOPE,
       );
 
       mockSearchJournals.mockClear();
@@ -1065,6 +1074,7 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
     expect(mockSearchJournals).toHaveBeenCalledWith(
       expect.objectContaining({ rows: 1000, offset: 0 }),
       expect.anything(),
+      CALL_SCOPE,
     );
     const structured = result.structuredContent as Structured;
     expect(structured.journals).toHaveLength(1000);
@@ -1088,6 +1098,7 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
     expect(mockSearchJournals).toHaveBeenCalledWith(
       expect.objectContaining({ rows, offset: 40 }),
       expect.anything(),
+      CALL_SCOPE,
     );
     const structured = result.structuredContent as Structured;
     expect(structured).toMatchObject({ journalCount: rows, nextOffset: 40 + rows });
@@ -1108,6 +1119,7 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
     expect(mockSearchJournals).toHaveBeenCalledWith(
       expect.objectContaining({ rows: 600, offset: 99_400 }),
       expect.anything(),
+      CALL_SCOPE,
     );
     const structured = result.structuredContent as Structured;
     const notice =
@@ -1132,6 +1144,7 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
     expect(mockSearchJournals).toHaveBeenCalledWith(
       expect.objectContaining({ rows: 400, offset: 99_600 }),
       expect.anything(),
+      CALL_SCOPE,
     );
     const notice = (result.structuredContent as { notice?: string }).notice;
     expect(notice).toBe(
@@ -1148,7 +1161,7 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
       'a query nothing matched',
       { query: 'ZZZ', rows: 1000 },
       journalList([], 0),
-      'No journals matched the query. Try a shorter title or check the ISSN format (xxxx-xxxx).',
+      'No journals matched the query. Accents and apostrophes must match the registered title, and an abbreviation may not match the word it stands for: write "Journal", not "J". A shorter title matches more journals.',
     ],
     [
       'an offset past the end of the matches',
@@ -1171,6 +1184,7 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
     expect(mockSearchJournals).toHaveBeenCalledWith(
       expect.objectContaining({ rows: 1000 }),
       expect.anything(),
+      CALL_SCOPE,
     );
     expect((result.structuredContent as Structured).notice).toBe(notice);
     expect(renderedText(contentText(result.content))).toContain(notice);
@@ -1206,6 +1220,7 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
       RAW_JOURNAL.ISSN,
       { rows: 1000, offset: 0 },
       expect.anything(),
+      CALL_SCOPE,
     );
     const structured = result.structuredContent as {
       recentWorks: unknown[];
@@ -1239,6 +1254,7 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
       RAW_JOURNAL.ISSN,
       { rows: 500, offset: 9500 },
       expect.anything(),
+      CALL_SCOPE,
     );
     // 9500 + 500 returned = 10000 leaves no room for another offset page.
     const structured = result.structuredContent as { notice?: string; nextWorksOffset?: number };
@@ -1280,11 +1296,13 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
     expect(mockSearchJournals).toHaveBeenCalledWith(
       expect.objectContaining({ query: 'Nature', rows: 1000 }),
       expect.anything(),
+      CALL_SCOPE,
     );
     expect(mockGetJournalWorks).toHaveBeenCalledWith(
       RAW_JOURNAL.ISSN,
       { rows: 1000, offset: 0 },
       expect.anything(),
+      CALL_SCOPE,
     );
     expect((result.structuredContent as { notice?: string }).notice).toBeUndefined();
   });
@@ -1308,6 +1326,7 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
       RAW_JOURNAL.ISSN,
       { rows: 450, offset: 9550 },
       expect.anything(),
+      CALL_SCOPE,
     );
     const notice = (result.structuredContent as { notice?: string }).notice;
     expect(notice).toBe(
@@ -1325,6 +1344,7 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
     expect(mockSearchJournals).toHaveBeenCalledWith(
       expect.objectContaining({ rows: 1000, offset: 0 }),
       expect.anything(),
+      CALL_SCOPE,
     );
     const notice = 'rows 2000 is above the per-call cap of 1000, so 1000 was applied.';
     expect((result.structuredContent as { notice?: string }).notice).toBe(notice);
@@ -1348,6 +1368,7 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
       RAW_JOURNAL.ISSN,
       { rows: 1000, offset: 0 },
       expect.anything(),
+      CALL_SCOPE,
     );
     expect((offsetRes.structuredContent as { notice?: string }).notice).toBe(
       'rows 2000 is above the per-call cap of 1000, so 1000 was applied.',
@@ -1368,6 +1389,7 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
       RAW_JOURNAL.ISSN,
       { rows: 500, offset: 9500 },
       expect.anything(),
+      CALL_SCOPE,
     );
     const cutNotice = (cutRes.structuredContent as { notice?: string }).notice ?? '';
     expect(cutNotice).toContain(
@@ -1388,6 +1410,7 @@ describe('searchJournalsTool rows up to the schema maximum', () => {
     expect(infoSpy).not.toHaveBeenCalledWith(
       'Clamped page-size input to per-call cap',
       expect.anything(),
+      CALL_SCOPE,
     );
   });
 });
@@ -1420,6 +1443,7 @@ describe('searchJournalsTool offset-ceiling recipes', () => {
       RAW_JOURNAL.ISSN,
       { rows: 50, offset: 9950 },
       expect.anything(),
+      CALL_SCOPE,
     );
     const notice =
       'works_offset 9950 + rows 100 would pass the 10000 ceiling Crossref puts on works_offset + rows on a journal works list, so 50 was applied — the last works page reachable by works_offset, and 90000 works exist. Re-run with works_cursor="*" and chain nextWorksCursor to read the whole list; the walk restarts at the most recently registered work and runs by registration date, not publication date.';
@@ -1455,6 +1479,7 @@ describe('searchJournalsTool offset-ceiling recipes', () => {
     expect(mockSearchJournals).toHaveBeenCalledWith(
       expect.objectContaining({ rows: 50, offset: 99_950 }),
       expect.anything(),
+      CALL_SCOPE,
     );
     expect((page.structuredContent as { notice?: string }).notice).toMatch(
       /^offset 99950 \+ rows 100 would pass the 100000 ceiling Crossref puts on offset \+ rows on journal title search, so 50 was applied — /,
@@ -1474,7 +1499,7 @@ describe('searchJournalsTool offset-ceiling recipes', () => {
 
     const structured = page.structuredContent as { notice?: string; nextWorksOffset?: number };
     expect(structured.nextWorksOffset).toBe(9950);
-    expect(structured.notice).toBeUndefined();
+    expect(structured.notice).toBe(OFFSET_WALK);
 
     mockGetJournalWorks.mockResolvedValue({ totalResults: 90_000, items: works(50) });
     const next = await runToolContract(searchJournalsTool, {
@@ -1488,6 +1513,7 @@ describe('searchJournalsTool offset-ceiling recipes', () => {
       RAW_JOURNAL.ISSN,
       { rows: 50, offset: 9950 },
       expect.anything(),
+      CALL_SCOPE,
     );
     expect((next.structuredContent as { recentWorks: unknown[] }).recentWorks).toHaveLength(50);
   });
@@ -1515,6 +1541,7 @@ describe('searchJournalsTool offset-ceiling recipes', () => {
     expect(mockSearchJournals).toHaveBeenLastCalledWith(
       expect.objectContaining({ rows: 50, offset: 99_950 }),
       expect.anything(),
+      CALL_SCOPE,
     );
     expect((next.structuredContent as { journalCount?: number }).journalCount).toBe(50);
   });
@@ -1615,6 +1642,7 @@ describe('searchJournalsTool offset windows', () => {
         expect(mockSearchJournals).toHaveBeenCalledWith(
           expect.objectContaining({ offset, rows: applied }),
           expect.anything(),
+          CALL_SCOPE,
         );
         expect(structured.journalCount).toBe(applied);
         if (v050 !== null) expect(applied).toBeGreaterThanOrEqual(v050);
@@ -1708,6 +1736,7 @@ describe('searchJournalsTool offset windows', () => {
           RAW_JOURNAL.ISSN,
           { rows: applied, offset: worksOffset },
           expect.anything(),
+          CALL_SCOPE,
         );
         expect(structured.recentWorks).toHaveLength(applied);
         if (v050 !== null) expect(applied).toBeGreaterThanOrEqual(v050);
@@ -1715,7 +1744,7 @@ describe('searchJournalsTool offset windows', () => {
           nextDelta === null ? undefined : CEILING + nextDelta,
         );
         const expected = {
-          none: undefined,
+          none: OFFSET_WALK,
           last: 'This is the last works page reachable by works_offset — Crossref caps works_offset + rows at 10000 on a journal works list and 250000 works exist. Re-run with works_cursor="*" and chain nextWorksCursor to read the whole list; the walk restarts at the most recently registered work and runs by registration date, not publication date.',
           cut: `works_offset ${worksOffset} + rows ${rows} would pass the 10000 ceiling Crossref puts on works_offset + rows on a journal works list, so ${applied} was applied — ${ROUTE}`,
         }[notice];
@@ -1742,8 +1771,8 @@ describe('searchJournalsTool offset windows', () => {
       for (const work of structured.recentWorks) expect(lines).toContain(`DOI: ${work.doi}`);
     });
 
-    /** A cut page that ends the list has nothing past it to route to. */
-    it('says only that the rows were cut when the list ends at the ceiling', async () => {
+    /** A cut page that ends the list has nothing past it to route to, but was still read by offset. */
+    it('says that the rows were cut and how the page was read when the list ends at the ceiling', async () => {
       mockGetJournalWorks.mockImplementation(async (_issns: string[], opts: { rows: number }) => ({
         totalResults: CEILING,
         items: works(opts.rows),
@@ -1757,8 +1786,7 @@ describe('searchJournalsTool offset windows', () => {
       });
 
       const structured = result.structuredContent as Structured;
-      const notice =
-        'works_offset 9950 + rows 100 would pass the 10000 ceiling Crossref puts on works_offset + rows on a journal works list, so 50 was applied.';
+      const notice = `works_offset 9950 + rows 100 would pass the 10000 ceiling Crossref puts on works_offset + rows on a journal works list, so 50 was applied. ${OFFSET_WALK}`;
       expect(structured.recentWorks).toHaveLength(50);
       expect(structured.nextWorksOffset).toBeUndefined();
       expect(structured.notice).toBe(notice);
@@ -1778,11 +1806,13 @@ describe('searchJournalsTool offset windows', () => {
       expect(mockSearchJournals).toHaveBeenCalledWith(
         expect.objectContaining({ query: 'Nature', rows: 300 }),
         expect.anything(),
+        CALL_SCOPE,
       );
       expect(mockGetJournalWorks).toHaveBeenCalledWith(
         RAW_JOURNAL.ISSN,
         { rows: 100, offset: 9900 },
         expect.anything(),
+        CALL_SCOPE,
       );
     });
 
@@ -1800,6 +1830,7 @@ describe('searchJournalsTool offset windows', () => {
         RAW_JOURNAL.ISSN,
         { rows: 500, cursor: '*' },
         expect.anything(),
+        CALL_SCOPE,
       );
     });
   });

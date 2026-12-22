@@ -7,7 +7,7 @@
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
-import { type Attributes, type MeterProvider, metrics } from '@opentelemetry/api';
+import { metrics } from '@opentelemetry/api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { allToolDefinitions } from '@/mcp-server/tools/definitions/index.js';
 import {
@@ -19,9 +19,10 @@ import {
   isClampLimitsEnabled,
   ROWS_CEILING,
   SEARCH_WORKS_AUTHOR_LIMIT_CAP,
-  SEARCH_WORKS_OPT_IN_ROWS_CAP,
+  SEARCH_WORKS_FUNDER_LIMIT_CAP,
   SEARCH_WORKS_ROWS_CAP,
 } from '@/mcp-server/tools/page-size.js';
+import { installFakeMeter } from '../helpers/meter.js';
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -29,23 +30,14 @@ afterEach(() => {
   metrics.disable();
 });
 
-/**
- * Each cap is sized on one caller surface — `structuredContent`, the heavier on every page
- * measured — at Crossref's page maximum where the heaviest page measured there stays near 1 MB,
- * otherwise at the largest round size where it does.
- */
 describe('page-size caps', () => {
   it.each([
-    ['crossref_search_works rows with abstract or author selected', SEARCH_WORKS_ROWS_CAP, 500],
-    [
-      'crossref_search_works rows with funder, license, or link selected',
-      SEARCH_WORKS_OPT_IN_ROWS_CAP,
-      200,
-    ],
+    ['crossref_search_works rows with abstract or assertion selected', SEARCH_WORKS_ROWS_CAP, 500],
     ['crossref_search_works authorLimit', SEARCH_WORKS_AUTHOR_LIMIT_CAP, 500],
+    ['crossref_search_works funderLimit', SEARCH_WORKS_FUNDER_LIMIT_CAP, 500],
     ['crossref_get_work limit', GET_WORK_LIMIT_CAP, 10_000],
     ['crossref_get_references limit', GET_REFERENCES_LIMIT_CAP, 4000],
-    ['the rows cap on light searches', ROWS_CEILING, 1000],
+    ['every other rows', ROWS_CEILING, 1000],
   ])('%s is %d', (_label, actual, expected) => {
     expect(actual).toBe(expected);
   });
@@ -73,22 +65,6 @@ describe('isClampLimitsEnabled', () => {
 });
 
 describe('clampPageSize', () => {
-  function installFakeMeter() {
-    const adds: Array<{ metric: string; value: number; attributes?: Attributes | undefined }> = [];
-    const provider: MeterProvider = {
-      getMeter: () =>
-        ({
-          createCounter: (name: string) => ({
-            add: (value: number, attributes?: Attributes) => {
-              adds.push({ metric: name, value, attributes });
-            },
-          }),
-        }) as ReturnType<MeterProvider['getMeter']>,
-    };
-    metrics.setGlobalMeterProvider(provider);
-    return adds;
-  }
-
   it.each([
     ['below the cap', 1, 500],
     ['one under the cap', 499, 500],
@@ -113,6 +89,7 @@ describe('clampPageSize', () => {
     ['crossref_search_journals', 'rows', 2000, 1000],
     ['crossref_search_funders', 'rows', 2000, 1000],
     ['crossref_search_works', 'authorLimit', 200_000, 500],
+    ['crossref_search_works', 'funderLimit', 1000, 500],
     ['crossref_get_work', 'limit', 200_000, 10_000],
     ['crossref_get_references', 'limit', 200_000, 4000],
   ])(
@@ -148,7 +125,7 @@ describe('clampPageSize', () => {
 });
 
 /**
- * The six page-size inputs: tool, input, minimum accepted integer, per-call caps named in the
+ * The page-size inputs: tool, input, minimum accepted integer, per-call caps named in the
  * description, schema maximum when `CROSSREF_CLAMP_LIMITS=false`, and unchanged default.
  */
 const PAGE_SIZE_INPUTS = [
@@ -156,7 +133,7 @@ const PAGE_SIZE_INPUTS = [
     tool: 'crossref_search_works',
     field: 'rows',
     floor: 0,
-    caps: [500, 200, 1000],
+    caps: [500, 1000],
     strictMax: 1000,
     fallback: 20,
   },
@@ -179,6 +156,14 @@ const PAGE_SIZE_INPUTS = [
   {
     tool: 'crossref_search_works',
     field: 'authorLimit',
+    floor: 1,
+    caps: [500],
+    strictMax: 500,
+    fallback: 25,
+  },
+  {
+    tool: 'crossref_search_works',
+    field: 'funderLimit',
     floor: 1,
     caps: [500],
     strictMax: 500,

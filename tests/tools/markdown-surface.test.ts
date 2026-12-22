@@ -10,6 +10,7 @@ import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { Parser } from 'commonmark';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { blockText, renderedText } from '../helpers/content.js';
+import { openCall } from '../helpers/mock-service.js';
 
 vi.mock('@/services/crossref/crossref-service.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/crossref/crossref-service.js')>();
@@ -24,6 +25,7 @@ import { getWorkTool } from '@/mcp-server/tools/definitions/get-work.tool.js';
 import { searchFundersTool } from '@/mcp-server/tools/definitions/search-funders.tool.js';
 import { searchJournalsTool } from '@/mcp-server/tools/definitions/search-journals.tool.js';
 import { searchWorksTool } from '@/mcp-server/tools/definitions/search-works.tool.js';
+import type { CitationBatch, CitationItemResult } from '@/services/crossref/citation-batch.js';
 import { getCrossrefService } from '@/services/crossref/crossref-service.js';
 
 /**
@@ -59,15 +61,15 @@ const service = {
 
 beforeEach(() => {
   for (const fn of Object.values(service)) fn.mockReset();
-  vi.mocked(getCrossrefService).mockReturnValue(
-    service as unknown as ReturnType<typeof getCrossrefService>,
-  );
+  vi.mocked(getCrossrefService).mockReturnValue({ ...service, openCall } as unknown as ReturnType<
+    typeof getCrossrefService
+  >);
 });
 
 /**
  * A work record with the probe in every free-text field a tool projects out of one — twice in a
- * list a tool renders past its first entry. A field relayed as deposited — an award number, a
- * license's or a link's content version — carries the normalized form instead, since no pass
+ * list a tool renders past its first entry. A field relayed as deposited — an award number, an
+ * edition, a license's or a link's content version — carries the normalized form instead, since no pass
  * runs on it to produce one.
  */
 function probeWork() {
@@ -76,10 +78,12 @@ function probeWork() {
     type: 'journal-article',
     title: [DEPOSITED],
     subtitle: [DEPOSITED],
+    'original-title': [`${DEPOSITED} original`],
     'container-title': [DEPOSITED, DEPOSITED],
+    'edition-number': NORMALIZED,
     publisher: DEPOSITED,
+    'publisher-location': DEPOSITED,
     abstract: DEPOSITED,
-    subject: [DEPOSITED],
     published: { 'date-parts': [[2024, 1, 1]] },
     event: { name: DEPOSITED, acronym: DEPOSITED, location: DEPOSITED },
     subtype: DEPOSITED,
@@ -91,6 +95,7 @@ function probeWork() {
     degree: [DEPOSITED, DEPOSITED],
     author: [{ given: DEPOSITED, family: DEPOSITED, affiliation: [{ name: DEPOSITED }] }],
     editor: [{ given: DEPOSITED, family: DEPOSITED, affiliation: [{ name: DEPOSITED }] }],
+    translator: [{ given: DEPOSITED, family: DEPOSITED, affiliation: [{ name: DEPOSITED }] }],
     funder: [{ name: DEPOSITED, award: [NORMALIZED] }],
     license: [{ URL: 'https://example.com/license', 'content-version': NORMALIZED }],
     link: [
@@ -160,7 +165,6 @@ const SURFACES: Array<{ name: string; arrange: () => void; run: () => Promise<To
             'ISSN-L': '1234-5678',
             ISSN: ['1234-5678'],
             publisher: DEPOSITED,
-            subjects: [{ name: DEPOSITED }],
             counts: { 'total-dois': 7 },
           },
         ],
@@ -259,21 +263,61 @@ describe('the Markdown surface of every tool', () => {
   });
 
   /**
-   * An editor is rendered in its own section, through the same line an author is — the probe
-   * above fails if either one skips the escape, and this pins that the editor line is the one
-   * under the editor label rather than the author line counted twice.
+   * Editors and translators are rendered in sections of their own, through the same line an
+   * author is — the probe above fails if any of them skips the escape, and this pins that each
+   * line is the one under its own label rather than the author line counted again.
    */
-  it('escapes an editor crossref_get_work renders, under the editor label', async () => {
+  it.each([
+    ['editors', '**Editors:**'],
+    ['translators', '**Translators:**'],
+  ])('escapes the %s crossref_get_work renders, under their label', async (field, label) => {
     service.getWork.mockResolvedValue(probeWork());
     const result = await runToolContract(getWorkTool, { doi: '10.1000/probe' });
     const lines = result.content.flatMap((block) => blockText(block).split('\n'));
-    const editors = lines.indexOf('**Editors:**');
+    const at = lines.indexOf(label);
 
     expect(result.structuredContent).toMatchObject({
-      editors: [{ given: NORMALIZED, family: NORMALIZED, affiliation: [{ name: NORMALIZED }] }],
+      [field]: [{ given: NORMALIZED, family: NORMALIZED, affiliation: [{ name: NORMALIZED }] }],
     });
-    expect(editors).toBeGreaterThan(-1);
-    expect(lines[editors + 1]).toBe(`- ${ESCAPED} ${ESCAPED} — ${ESCAPED}`);
+    expect(at).toBeGreaterThan(-1);
+    expect(lines[at + 1]).toBe(`- ${ESCAPED} ${ESCAPED} — ${ESCAPED}`);
+  });
+
+  /** Each deposited string on a line of its own, read back from the line that names it. */
+  it('escapes the original title, edition, and publisher location crossref_get_work renders', async () => {
+    service.getWork.mockResolvedValue(probeWork());
+    const result = await runToolContract(getWorkTool, { doi: '10.1000/probe' });
+    const lines = result.content.flatMap((block) => blockText(block).split('\n'));
+
+    expect(result.structuredContent).toMatchObject({
+      originalTitle: `${NORMALIZED} original`,
+      editionNumber: NORMALIZED,
+      publisherLocation: NORMALIZED,
+    });
+    expect(lines).toContain(`**Original title:** ${ESCAPED} original`);
+    expect(lines).toContain(`**Edition:** ${ESCAPED}`);
+    expect(lines).toContain(`**Publisher location:** ${ESCAPED}`);
+  });
+
+  /** The same titles, and the editors, where a search row renders them on lines of its own. */
+  it('escapes the subtitle, original title, and editors crossref_search_works renders', async () => {
+    service.searchWorks.mockResolvedValue(worksPage);
+    const result = await runToolContract(searchWorksTool, { query: 'probe' });
+    const lines = result.content.flatMap((block) => blockText(block).split('\n'));
+
+    expect(result.structuredContent).toMatchObject({
+      works: [
+        {
+          subtitle: NORMALIZED,
+          originalTitle: `${NORMALIZED} original`,
+          editors: [{ given: NORMALIZED, family: NORMALIZED }],
+        },
+      ],
+    });
+    expect(lines).toContain(`*${ESCAPED}*`);
+    expect(lines).toContain(`**Original title:** ${ESCAPED} original`);
+    expect(lines).toContain(`**Editors:** ${ESCAPED} ${ESCAPED}`);
+    expect(renderedText(lines.join('\n')).split('\n')).toContain(NORMALIZED);
   });
 
   /**
@@ -568,13 +612,21 @@ function codeBlocks(markdown: string): Array<{ info: string; literal: string }> 
   return blocks;
 }
 
+/** A formatted batch whose update check found nothing. */
+const batchOf = (results: CitationItemResult[]): CitationBatch => ({
+  results,
+  numbering: 'none',
+  repeats: [],
+  updateCheckFailed: false,
+});
+
 describe('crossref_format_citations Markdown parity', () => {
   it('round-trips bibtex citations inside dynamic-length backtick fences including triple and quad backticks', async () => {
     const bibtex =
       '@article{TEST_2024,\n  title={Code ```fence``` and ````quad```` with <p> &amp; *stars*},\n  note={trailing \\}\n}';
-    service.formatCitations.mockResolvedValue([
-      { doi: '10.1000/bib', status: 'ok', citation: bibtex },
-    ]);
+    service.formatCitations.mockResolvedValue(
+      batchOf([{ doi: '10.1000/bib', status: 'ok', citation: bibtex, updates: [] }]),
+    );
 
     const result = await runToolContract(formatCitationsTool, {
       dois: ['10.1000/bib'],
@@ -593,9 +645,9 @@ describe('crossref_format_citations Markdown parity', () => {
 
   it('round-trips ris citations verbatim including trailing space on ER  -  and triple backticks', async () => {
     const ris = 'TY  - JOUR\nTI  - Embedded ```backticks``` title\nER  - ';
-    service.formatCitations.mockResolvedValue([
-      { doi: '10.1000/ris', status: 'ok', citation: ris },
-    ]);
+    service.formatCitations.mockResolvedValue(
+      batchOf([{ doi: '10.1000/ris', status: 'ok', citation: ris, updates: [] }]),
+    );
 
     const result = await runToolContract(formatCitationsTool, {
       dois: ['10.1000/ris'],
@@ -615,10 +667,12 @@ describe('crossref_format_citations Markdown parity', () => {
   it('escapes column-zero block openers and inline markup on text citations so CommonMark reads them back verbatim', async () => {
     const multiline =
       '1. Author, A. (2024). Wafers <p> at &Eng; *starred*.\n- Continuation line with [1]: ref and trailing\\';
-    service.formatCitations.mockResolvedValue([
-      { doi: '10.1000/text1', status: 'ok', citation: NORMALIZED },
-      { doi: '10.1000/text2', status: 'ok', citation: multiline },
-    ]);
+    service.formatCitations.mockResolvedValue(
+      batchOf([
+        { doi: '10.1000/text1', status: 'ok', citation: NORMALIZED, updates: [] },
+        { doi: '10.1000/text2', status: 'ok', citation: multiline, updates: [] },
+      ]),
+    );
 
     const result = await runToolContract(formatCitationsTool, {
       dois: ['10.1000/text1', '10.1000/text2'],
@@ -647,10 +701,12 @@ describe('crossref_format_citations Markdown parity', () => {
   it('prevents 4-space/tab indented lines after blank lines and trailing-space underlines from becoming code blocks, headings, or thematic breaks', async () => {
     const indented = 'Author, A. (2024).\n\n    Indented *italic* line\n\n\tTabbed *bold* line';
     const setextTrailing = 'Author, B. (2024).\n--- \n=== \n-- -';
-    service.formatCitations.mockResolvedValue([
-      { doi: '10.1000/indent', status: 'ok', citation: indented },
-      { doi: '10.1000/setext', status: 'ok', citation: setextTrailing },
-    ]);
+    service.formatCitations.mockResolvedValue(
+      batchOf([
+        { doi: '10.1000/indent', status: 'ok', citation: indented, updates: [] },
+        { doi: '10.1000/setext', status: 'ok', citation: setextTrailing, updates: [] },
+      ]),
+    );
 
     const result = await runToolContract(formatCitationsTool, {
       dois: ['10.1000/indent', '10.1000/setext'],
@@ -679,14 +735,16 @@ describe('crossref_format_citations Markdown parity', () => {
   });
 
   it('escapes per-item error messages while keeping doi, status, and reason intact', async () => {
-    service.formatCitations.mockResolvedValue([
-      {
-        doi: '10.1000/missing',
-        status: 'error',
-        reason: 'doi_not_found',
-        message: 'No Crossref record for DOI: 10.1000/missing *check* <tag>',
-      },
-    ]);
+    service.formatCitations.mockResolvedValue(
+      batchOf([
+        {
+          doi: '10.1000/missing',
+          status: 'error',
+          reason: 'doi_not_found',
+          message: 'No Crossref record for DOI: 10.1000/missing *check* <tag>',
+        },
+      ]),
+    );
 
     const result = await runToolContract(formatCitationsTool, {
       dois: ['10.1000/missing'],

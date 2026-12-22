@@ -13,6 +13,13 @@
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
+import {
+  doiDescription,
+  doiSchema,
+  RESPELLED_DOI_NOTICE_TEXT,
+  readDoi,
+  respelledDoiNotice,
+} from '@/mcp-server/tools/doi-input.js';
 import { mdText } from '@/mcp-server/tools/markdown-text.js';
 import {
   clampPageSize,
@@ -21,11 +28,8 @@ import {
   pageSizeSchema,
 } from '@/mcp-server/tools/page-size.js';
 import { notFoundDetail } from '@/mcp-server/tools/registration-agency.js';
-import {
-  getCrossrefService,
-  normalizeDoi,
-  resolveWorkWithPunctuationRetry,
-} from '@/services/crossref/crossref-service.js';
+import { getCrossrefService } from '@/services/crossref/crossref-service.js';
+import { resolveWork } from '@/services/crossref/doi.js';
 import { normalizeReferenceText } from '@/services/crossref/markup-text.js';
 import { UPSTREAM_ERROR_CONTRACT } from '@/services/crossref/upstream-errors.js';
 
@@ -97,15 +101,7 @@ export const getReferencesTool = tool('crossref_get_references', {
   annotations: { readOnlyHint: true, idempotentHint: true },
 
   input: z.object({
-    doi: z
-      .string()
-      .regex(/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:)?10\.\d{4,9}\/\S+$/i, {
-        message:
-          'DOI must be "10." followed by 4–9 digits and a slash, e.g. "10.1038/nature12373", optionally wrapped in its resolver ("https://doi.org/…", "doi:…").',
-      })
-      .describe(
-        'DOI in the format "10.NNNN/suffix", e.g. "10.1038/nature12373". A resolver-wrapped form — "https://doi.org/10.1038/nature12373", "https://dx.doi.org/…", "doi:10.1038/nature12373" — is accepted and unwrapped. If a DOI ending in sentence punctuation (.,;:,"\' or an unbalanced ) or ]) is not found, the tool retries once without that punctuation and says so in notice.',
-      ),
+    doi: doiSchema().describe(doiDescription()),
     offset: z
       .number()
       .int()
@@ -148,8 +144,8 @@ export const getReferencesTool = tool('crossref_get_references', {
       .optional()
       .describe(
         isClampLimitsEnabled()
-          ? 'When trailing sentence punctuation was stripped on a 404 retry, the original and retried DOI. Then, when the requested DOI is aliased to a prime DOI in Crossref, that alias redirect. Then, when limit was above its per-call cap, the value requested and the cap applied. Then coverage guidance when no references are indexed, a range explanation when the requested offset is past the end of the list, or which references this page covers and the offset that reaches the next ones. All share this one string when more than one applies. Absent on a page that holds the whole list with no retry, alias, or limit clamp.'
-          : 'When trailing sentence punctuation was stripped on a 404 retry, the original and retried DOI. Then, when the requested DOI is aliased to a prime DOI in Crossref, that alias redirect. Then coverage guidance when no references are indexed, a range explanation when the requested offset is past the end of the list, or which references this page covers and the offset that reaches the next ones. All share this one string when more than one applies. Absent on a page that holds the whole list with no retry or alias.',
+          ? `${RESPELLED_DOI_NOTICE_TEXT} Then, when the requested DOI is aliased to a prime DOI in Crossref, that alias redirect. Then, when limit was above its per-call cap, the value requested and the cap applied. Then coverage guidance when no references are indexed, a range explanation when the requested offset is past the end of the list, or which references this page covers and the offset that reaches the next ones. All share this one string when more than one applies. Absent on a page that holds the whole list when the DOI was found as given and is no alias, and limit was not cut.`
+          : `${RESPELLED_DOI_NOTICE_TEXT} Then, when the requested DOI is aliased to a prime DOI in Crossref, that alias redirect. Then coverage guidance when no references are indexed, a range explanation when the requested offset is past the end of the list, or which references this page covers and the offset that reaches the next ones. All share this one string when more than one applies. Absent on a page that holds the whole list when the DOI was found as given and is no alias.`,
       ),
   },
 
@@ -166,13 +162,14 @@ export const getReferencesTool = tool('crossref_get_references', {
 
   async handler(input, ctx) {
     /**
-     * The schema admits the resolver-wrapped forms; the request path, the log, and the
-     * not-found message all read the bare DOI, so the unwrap happens once, here.
+     * The schema admits a DOI in the form it was pasted; the request path, the log, and the
+     * not-found message all name the bare DOI, so the argument is read once, here.
      */
-    const doi = normalizeDoi(input.doi);
+    const reading = readDoi('doi', input.doi, { tool: 'crossref_get_references', log: ctx.log });
+    const { doi } = reading;
     /**
      * Clamped once, here, so the slice, nextOffset, and the `cap` enrichment read the page size
-     * used. All notices share one `notices[]` list so retry, alias, clamp, and branch notices
+     * used. All notices share one `notices[]` list so respelling, alias, clamp, and branch notices
      * compose without overwriting each other.
      */
     const limitClamp = clampPageSize('limit', input.limit, GET_REFERENCES_LIMIT_CAP, {
@@ -182,7 +179,9 @@ export const getReferencesTool = tool('crossref_get_references', {
     const limit = limitClamp.value;
     ctx.log.info('Fetching references', { doi });
     const svc = getCrossrefService();
-    const resolved = await resolveWorkWithPunctuationRetry(svc, doi, ctx);
+    // One deadline over the record read, its retry, and the registry lookup after a miss.
+    const scope = { deadline: svc.openCall() };
+    const resolved = await resolveWork(svc, reading, ctx, scope);
 
     if (!resolved.found) {
       const detail = notFoundDetail({
@@ -197,11 +196,9 @@ export const getReferencesTool = tool('crossref_get_references', {
 
     const { raw, resolvedDoi, retriedFrom } = resolved;
     const notices: string[] = [];
-    if (retriedFrom) {
-      notices.push(
-        `No Crossref record was found for ${retriedFrom}; retried without trailing punctuation as ${resolvedDoi}.`,
-      );
-    }
+    const respelled =
+      retriedFrom && respelledDoiNotice([{ typed: retriedFrom, found: resolvedDoi }]);
+    if (respelled) notices.push(respelled);
     if (raw.DOI.toLowerCase() !== resolvedDoi.toLowerCase()) {
       notices.push(`Crossref has aliased ${resolvedDoi} to ${raw.DOI}; this is that DOI's record.`);
     }

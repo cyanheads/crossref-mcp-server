@@ -14,6 +14,7 @@ import { z } from '@cyanheads/mcp-ts-core';
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { blockText } from '../helpers/content.js';
+import { openCall } from '../helpers/mock-service.js';
 
 vi.mock('@/services/crossref/crossref-service.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/services/crossref/crossref-service.js')>();
@@ -31,7 +32,8 @@ import { getCrossrefService } from '@/services/crossref/crossref-service.js';
  * A record deposited the way the divergence needs: the preferred source present but holding
  * only a component Crossref does not know, a real date in the source behind it, and further
  * sources behind that one carrying different dates — so a tool that stops in the wrong place
- * reports a date this file can name, not merely a missing one.
+ * reports a date this file can name, not merely a missing one. The times Crossref registered the
+ * DOI and took its last deposit are dates too, and never the publication date.
  */
 function divergentWork() {
   return {
@@ -42,6 +44,8 @@ function divergentWork() {
     'published-print': { 'date-parts': [[2020, 5]] },
     'published-online': { 'date-parts': [[2021, 1, 9]] },
     issued: { 'date-parts': [[1999]] },
+    created: { 'date-parts': [[2018, 2, 2]], 'date-time': '2018-02-02T08:00:00Z' },
+    deposited: { 'date-parts': [[2018, 3, 3]], 'date-time': '2018-03-03T09:00:00Z' },
   };
 }
 
@@ -63,9 +67,9 @@ const service = {
 
 beforeEach(() => {
   for (const fn of Object.values(service)) fn.mockReset();
-  vi.mocked(getCrossrefService).mockReturnValue(
-    service as unknown as ReturnType<typeof getCrossrefService>,
-  );
+  vi.mocked(getCrossrefService).mockReturnValue({ ...service, openCall } as unknown as ReturnType<
+    typeof getCrossrefService
+  >);
 });
 
 const worksPage = { totalResults: 1, itemsPerPage: 1, items: [divergentWork()] };
@@ -159,6 +163,7 @@ describe('the publication date every tool resolves', () => {
       for (const date of publishedValues(result.structuredContent)) {
         expect(date).not.toMatchObject({ year: 2021 });
         expect(date).not.toMatchObject({ year: 1999 });
+        expect(date).not.toMatchObject({ year: 2018 });
       }
     });
   }

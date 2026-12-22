@@ -1,0 +1,90 @@
+{
+  "status": "ok",
+  "message-type": "work",
+  "message-version": "1.0.0",
+  "message": {
+    "indexed": {
+      "date-parts": [[2022, 4, 3]],
+      "date-time": "2022-04-03T16:27:52Z",
+      "timestamp": 1649003272908
+    },
+    "reference-count": 0,
+    "publisher": "Japanese Urological Association",
+    "issue": "2",
+    "content-domain": {
+      "domain": [],
+      "crossmark-restriction": false
+    },
+    "short-container-title": ["Jpn. j. urol"],
+    "published-print": {
+      "date-parts": [[2007]]
+    },
+    "DOI": "10.5980/jpnjurol.98.194_2",
+    "type": "journal-article",
+    "created": {
+      "date-parts": [[2017, 4, 9]],
+      "date-time": "2017-04-09T22:41:49Z",
+      "timestamp": 1491777709000
+    },
+    "page": "194",
+    "source": "Crossref",
+    "is-referenced-by-count": 0,
+    "title": [""],
+    "prefix": "10.5980",
+    "volume": "98",
+    "member": "4001",
+    "container-title": ["The Japanese Journal of Urology"],
+    "original-title": [
+      "WS4-3 SELDI-TOF MSを用いた、前立腺癌再燃に関する蛋白の同定(新規腫瘍マーカーの臨床応用, 第95回日本泌尿器科学会総会)"
+    ],
+    "language": "en",
+    "link": [
+      {
+        "URL": "https://www.jstage.jst.go.jp/article/jpnjurol/98/2/98_KJ00004613185/_pdf",
+        "content-type": "unspecified",
+        "content-version": "vor",
+        "intended-application": "similarity-checking"
+      }
+    ],
+    "deposited": {
+      "date-parts": [[2017, 4, 9]],
+      "date-time": "2017-04-09T22:41:49Z",
+      "timestamp": 1491777709000
+    },
+    "score": 1,
+    "resource": {
+      "primary": {
+        "URL": "https://www.jstage.jst.go.jp/article/jpnjurol/98/2/98_KJ00004613185/_article/-char/ja/"
+      }
+    },
+    "subtitle": [],
+    "short-title": [],
+    "issued": {
+      "date-parts": [[2007]]
+    },
+    "references-count": 0,
+    "journal-issue": {
+      "issue": "2",
+      "published-print": {
+        "date-parts": [[2007]]
+      }
+    },
+    "URL": "https://doi.org/10.5980/jpnjurol.98.194_2",
+    "relation": {},
+    "ISSN": ["0021-5287", "1884-7110"],
+    "issn-type": [
+      {
+        "value": "0021-5287",
+        "type": "print"
+      },
+      {
+        "value": "1884-7110",
+        "type": "electronic"
+      }
+    ],
+    "subject": [],
+    "published": {
+      "date-parts": [[2007]]
+    }
+  }
+}

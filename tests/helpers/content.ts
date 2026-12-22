@@ -7,7 +7,7 @@
  * @module tests/helpers/content
  */
 
-import { Parser } from 'commonmark';
+import { HtmlRenderer, Parser } from 'commonmark';
 
 /** The subset of a content block these helpers read. */
 type TextLikeBlock = { readonly type: string; readonly text?: string };
@@ -50,4 +50,9 @@ export function renderedText(markdown: string): string {
     }
   }
   return out;
+}
+
+/** The HTML a CommonMark renderer makes of `markdown`. */
+export function commonmark(markdown: string): string {
+  return new HtmlRenderer().render(new Parser().parse(markdown));
 }

@@ -8,13 +8,34 @@
 
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { validateDefinitions } from '@cyanheads/mcp-ts-core/linter';
-import { createFetchMock, runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import {
+  createFetchMock,
+  createMockContext,
+  getEnrichment,
+  type MockContextLogger,
+  runToolContract,
+} from '@cyanheads/mcp-ts-core/testing';
 import { logger } from '@cyanheads/mcp-ts-core/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  answerUpdates,
+  askedAbout,
+  CORRECTION,
+  RETRACTION,
+  transformUrl,
+  UPDATE_CHECK,
+} from '../helpers/citation-requests.js';
 import { renderedText } from '../helpers/content.js';
-import { hang, type ToolResult, textOf } from '../helpers/crossref-responses.js';
+import {
+  answerAfter,
+  hang,
+  type ToolResult,
+  textOf,
+  workList,
+} from '../helpers/crossref-responses.js';
 import { expectLinearScaling, repeatTo } from '../helpers/scaling.js';
 
 const BASE_URL = 'https://api.crossref.test';
@@ -37,6 +58,7 @@ vi.mock('@/config/server-config.js', () => ({
     baseUrl: 'https://api.crossref.test',
     timeoutMs: 10_000,
     clampLimits: true,
+    normalizeInputs: true,
   }),
 }));
 
@@ -47,13 +69,19 @@ import {
   MAX_CITATION_DOIS,
   STYLE_ID_PATTERN,
 } from '@/mcp-server/tools/definitions/format-citations.tool.js';
-import {
-  initCrossrefService,
-  normalizeCitationText,
-  stripOuterNewlines,
-} from '@/services/crossref/crossref-service.js';
+import { normalizeCitationText, stripOuterNewlines } from '@/services/crossref/citation-batch.js';
+import { initCrossrefService } from '@/services/crossref/crossref-service.js';
 
-const http = createFetchMock();
+/**
+ * A test that routes only citations has its update check answered with no updates; any other
+ * request it does not route is rejected.
+ */
+const http = createFetchMock([], {
+  onUnhandled: (request) =>
+    UPDATE_CHECK.test(request.url)
+      ? answerUpdates()(request)
+      : Promise.reject(new Error(`Unhandled fetch request: ${request.url}`)),
+});
 
 function startWithConfig(overrides: {
   mailto?: string | undefined;
@@ -65,6 +93,7 @@ function startWithConfig(overrides: {
     baseUrl: overrides.baseUrl ?? BASE_URL,
     timeoutMs: overrides.timeoutMs ?? 10_000,
     clampLimits: true,
+    normalizeInputs: true,
   });
   initCrossrefService();
 }
@@ -80,9 +109,39 @@ function errorOf(result: ToolResult) {
   return structured.error;
 }
 
+/** A grant: Crossref holds its record and can format it in none of the three formats. */
+const GRANT = '10.55776/p37291';
+
+/** What Crossref answers for a record it cannot format, whatever the format or style. */
+const notAcceptable = () =>
+  new Response('No acceptable resource available.', {
+    status: 406,
+    headers: { 'content-type': 'text/plain;charset=utf-8' },
+  });
+
+/** What Crossref answers for a style it does not have. */
+const styleNotFound = () =>
+  new Response(
+    '{"code":"style-not-found","message":"Style [no-such-style] does not exist","doi":"10.1038\\/171737a0"}',
+    { status: 406, headers: { 'content-type': 'text/x-bibliography' } },
+  );
+
 async function settle<T>(promise: Promise<T>): Promise<T> {
   await vi.runAllTimersAsync();
   return promise;
+}
+
+/** A call's result, and what it logged of a page-size clamp. */
+async function runLogged(input: Parameters<typeof formatCitationsTool.handler>[0]) {
+  const ctx = createMockContext({ errors: formatCitationsTool.errors });
+  const output = await settle(Promise.resolve(formatCitationsTool.handler(input, ctx)));
+  const { calls } = ctx.log as MockContextLogger;
+  return {
+    result: { structuredContent: { ...output, ...getEnrichment(ctx) } },
+    logs: calls
+      .filter(({ msg }) => msg === 'Clamped page-size input to per-call cap')
+      .map(({ data }) => data),
+  };
 }
 
 describe('crossref_format_citations', () => {
@@ -108,6 +167,20 @@ describe('crossref_format_citations', () => {
     });
   });
 
+  it('describes what a caller gets, not how Crossref is asked (#150)', () => {
+    const { description, input, output, enrichment } = formatCitationsTool;
+    const advertised = [
+      description,
+      JSON.stringify(z.toJSONSchema(input, { io: 'input' })),
+      JSON.stringify(z.toJSONSchema(output)),
+      enrichment?.notice.description,
+    ].join('\n');
+    expect(advertised).toContain('remainingDois');
+    expect(advertised).not.toMatch(
+      /\/works|transform|content negotiation|HTTP \d|\b404\b|deadline|retr(?:y|ied)|CROSSREF_/,
+    );
+  });
+
   describe('input validation and boundaries', () => {
     it('rejects an empty dois array', async () => {
       const result = await runToolContract(formatCitationsTool, {
@@ -119,12 +192,9 @@ describe('crossref_format_citations', () => {
       expect(http.calls).toHaveLength(0);
     });
 
-    it('rejects more than 25 DOIs', async () => {
-      const dois = Array.from({ length: MAX_CITATION_DOIS + 1 }, (_, i) => `10.1000/item-${i}`);
-      const result = await runToolContract(formatCitationsTool, {
-        dois,
-        format: 'bibtex',
-      });
+    it('rejects more than 500 entries, duplicates included', async () => {
+      const dois = Array.from({ length: 501 }, () => '10.1000/item');
+      const result = await runToolContract(formatCitationsTool, { dois, format: 'bibtex' });
       expect(result.isError).toBe(true);
       expect(errorOf(result).code).toBe(JsonRpcErrorCode.InvalidParams);
       expect(http.calls).toHaveLength(0);
@@ -152,7 +222,7 @@ describe('crossref_format_citations', () => {
       };
       expect(structured.results).toHaveLength(MAX_CITATION_DOIS);
       expect(structured.results.map((r) => r.doi)).toEqual(dois);
-      expect(http.calls).toHaveLength(MAX_CITATION_DOIS);
+      expect(http.calls).toHaveLength(MAX_CITATION_DOIS + 1);
       expect(vi.getTimerCount()).toBe(0);
     });
 
@@ -214,7 +284,7 @@ describe('crossref_format_citations', () => {
       );
 
       expect(result.isError).toBeFalsy();
-      expect(http.calls).toHaveLength(1);
+      expect(http.calls).toHaveLength(2);
       expect(http.calls[0]?.request.headers.get('accept')).toBe('application/x-bibtex');
       expect(http.calls[0]?.request.headers.get('user-agent')).toContain(
         '(mailto:test@example.com)',
@@ -342,7 +412,7 @@ describe('crossref_format_citations', () => {
       );
 
       expect(result.isError).toBeFalsy();
-      expect(http.calls).toHaveLength(2);
+      expect(http.calls).toHaveLength(3);
       expect(http.calls[0]?.request.headers.get('accept')).toBe('application/x-bibtex');
 
       const structured = result.structuredContent as {
@@ -391,13 +461,24 @@ describe('crossref_format_citations', () => {
         seenPaths.push(req.url ?? '');
         seenAccepts.push(req.headers.accept);
         if (req.url === '/works/10.2307%2F1164009/transform') {
-          res.writeHead(308, { Location: '/works/10.3102%2F01623737004002141/transform' });
+          res.writeHead(308, { Location: '/works/10.3102/01623737004002141/transform' });
           res.end();
           return;
         }
-        if (req.url === '/works/10.3102%2F01623737004002141/transform') {
+        if (req.url === '/works/10.3102/01623737004002141/transform') {
           res.writeHead(200, { 'content-type': 'application/x-bibtex' });
           res.end(' @article{PRIME_1982, doi={10.3102/01623737004002141}}\n');
+          return;
+        }
+        if (req.url?.startsWith('/works?')) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              message: {
+                items: [{ DOI: '10.3102/01623737004002141', 'updated-by': [CORRECTION] }],
+              },
+            }),
+          );
           return;
         }
         res.writeHead(404);
@@ -416,9 +497,10 @@ describe('crossref_format_citations', () => {
         expect(result.isError).toBeUndefined();
         expect(seenPaths).toEqual([
           '/works/10.2307%2F1164009/transform',
-          '/works/10.3102%2F01623737004002141/transform',
+          '/works/10.3102/01623737004002141/transform',
+          '/works?rows=1&filter=doi%3A10.3102%2F01623737004002141&select=DOI,title,original-title,updated-by',
         ]);
-        expect(seenAccepts).toEqual(['application/x-bibtex', 'application/x-bibtex']);
+        expect(seenAccepts.slice(0, 2)).toEqual(['application/x-bibtex', 'application/x-bibtex']);
         expect(result.structuredContent).toEqual({
           format: 'bibtex',
           results: [
@@ -426,6 +508,14 @@ describe('crossref_format_citations', () => {
               doi: '10.2307/1164009',
               status: 'ok',
               citation: '@article{PRIME_1982, doi={10.3102/01623737004002141}}',
+              updatedBy: [
+                {
+                  doi: '10.1016/s0140-6736(20)31249-6',
+                  type: 'correction',
+                  source: 'publisher',
+                  updated: { year: 2020, month: 5, day: 30 },
+                },
+              ],
             },
           ],
         });
@@ -435,6 +525,493 @@ describe('crossref_format_citations', () => {
         );
       }
     });
+  });
+
+  describe('updates recorded against the cited works (#142)', () => {
+    const RETRACTED = '10.1103/physrevlett.125.016001';
+    const CORRECTED = '10.1016/s0140-6736(20)31180-6';
+    const PLAIN = '10.1038/171737a0';
+
+    /** The batch over `dois`, with every citation answered and `respond` answering the check. */
+    async function cite(
+      dois: string[],
+      respond: (request: Request) => Response,
+      format: 'bibtex' | 'ris' | 'text' = 'bibtex',
+    ) {
+      http.route(
+        { match: /\/transform$/, respond: () => new Response('CITATION', { status: 200 }) },
+        { match: UPDATE_CHECK, respond },
+      );
+      return await settle(runToolContract(formatCitationsTool, { dois, format }));
+    }
+
+    it.each(['text', 'bibtex', 'ris'] as const)(
+      'carries updatedBy on the item and in content[], and names a retracted work in notice: %s',
+      async (format) => {
+        const result = await cite(
+          [RETRACTED, PLAIN],
+          answerUpdates({ [RETRACTED]: [RETRACTION] }),
+          format,
+        );
+
+        const notice = `Crossref records updates to 1 cited work: ${RETRACTED} (retraction). updatedBy lists each notice.`;
+        expect(result.structuredContent).toEqual({
+          format,
+          ...(format === 'text' && { style: 'apa' }),
+          results: [
+            {
+              doi: RETRACTED,
+              status: 'ok',
+              citation: 'CITATION',
+              updatedBy: [
+                {
+                  doi: '10.1103/physrevlett.125.079901',
+                  type: 'retraction',
+                  source: 'retraction-watch',
+                  recordId: '24033',
+                  updated: { year: 2020, month: 8, day: 14 },
+                },
+              ],
+            },
+            { doi: PLAIN, status: 'ok', citation: 'CITATION' },
+          ],
+          notice,
+        });
+        expect(renderedText(textOf(result))).toContain(notice);
+        expect(textOf(result)).toContain(
+          '\n\n**Updated by:**\n- 10.1103/physrevlett.125.079901 — retraction (retraction-watch, record 24033), 2020-08-14\n\n',
+        );
+      },
+    );
+
+    it.each([
+      'retraction',
+      'partial_retraction',
+      'withdrawal',
+      'removal',
+      'expression_of_concern',
+      // Two publishers' own spellings.
+      'expression-of-concern',
+      'Retraction',
+    ])('names a work with a recorded %s in notice', async (type) => {
+      const result = await cite([PLAIN], answerUpdates({ [PLAIN]: [{ ...RETRACTION, type }] }));
+      expect(result.structuredContent).toMatchObject({
+        notice: `Crossref records updates to 1 cited work: ${PLAIN} (${type}). updatedBy lists each notice.`,
+      });
+    });
+
+    it.each(['correction', 'erratum', 'new_version', 'addendum', 'retration'])(
+      'leaves a work with only a recorded %s to updatedBy',
+      async (type) => {
+        const result = await cite([PLAIN], answerUpdates({ [PLAIN]: [{ ...CORRECTION, type }] }));
+        expect(result.structuredContent).toMatchObject({
+          results: [{ updatedBy: [{ type }] }],
+        });
+        expect(result.structuredContent).not.toHaveProperty('notice');
+      },
+    );
+
+    it('quotes every type recorded for a named work once, in deposited order', async () => {
+      const result = await cite(
+        [CORRECTED, PLAIN, RETRACTED],
+        answerUpdates({
+          [CORRECTED]: [
+            { ...CORRECTION, type: 'expression_of_concern' },
+            CORRECTION,
+            RETRACTION,
+            { ...RETRACTION, source: 'publisher' },
+          ],
+          [PLAIN]: [CORRECTION],
+          [RETRACTED]: [RETRACTION],
+        }),
+      );
+      expect(result.structuredContent).toMatchObject({
+        notice: `Crossref records updates to 2 cited works: ${CORRECTED} (expression_of_concern, correction, retraction); ${RETRACTED} (retraction). updatedBy lists each notice.`,
+      });
+    });
+
+    it('names the works the check did not cover', async () => {
+      const result = await cite(['10.1234/a,b', PLAIN, '10.1000/no-row'], (request) =>
+        workList(
+          askedAbout(request)
+            .filter((doi) => doi === PLAIN)
+            .map((DOI) => ({ DOI })),
+        ),
+      );
+      const notice =
+        'The check for updates did not cover 2 cited works: 10.1234/a,b; 10.1000/no-row. Call crossref_get_work for the updates recorded for one.';
+      expect(result.structuredContent).toMatchObject({ notice });
+      expect(renderedText(textOf(result))).toContain(notice);
+    });
+
+    it('returns the citations and says so when the check fails', async () => {
+      const result = await cite([PLAIN], () => new Response('', { status: 503 }));
+      const notice =
+        'The check for updates did not run, so no citation here carries updatedBy. Call crossref_get_work for the updates recorded for one work.';
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent).toEqual({
+        format: 'bibtex',
+        results: [{ doi: PLAIN, status: 'ok', citation: 'CITATION' }],
+        notice,
+      });
+      expect(renderedText(textOf(result))).toContain(notice);
+    });
+  });
+
+  describe('more than 25 distinct DOIs (#143)', () => {
+    /** Each DOI as a different one of the forms a caller types, and the bare DOI it names. */
+    const typed = (i: number) =>
+      [`10.1000/item-${i}`, `https://doi.org/10.1000/item-${i}`, `doi:10.1000/Item-${i}`][i % 3] ??
+      '';
+    const bare = (i: number) => (i % 3 === 2 ? `10.1000/Item-${i}` : `10.1000/item-${i}`);
+
+    type Batch = {
+      results: Array<{ doi: string; status: string; citation?: string }>;
+      remainingDois?: string[];
+      notice?: string;
+    };
+
+    beforeEach(() => {
+      http.route({
+        match: /\/transform$/,
+        respond: (request) =>
+          new Response(decodeURIComponent(new URL(request.url).pathname.split('/')[2] ?? '')),
+      });
+    });
+
+    it('formats every DOI once, in order, when remainingDois goes back until none remain', async () => {
+      const dois = Array.from({ length: 57 }, (_, i) => typed(i));
+      const formatted: string[] = [];
+      const notices: (string | undefined)[] = [];
+      const remaining: (string[] | undefined)[] = [];
+      let next: string[] | undefined = dois;
+      while (next) {
+        const result = await settle(
+          runToolContract(formatCitationsTool, { dois: next, format: 'ris' }),
+        );
+        const batch = result.structuredContent as Batch;
+        formatted.push(...batch.results.map((r) => r.citation ?? ''));
+        notices.push(batch.notice);
+        remaining.push(batch.remainingDois);
+        next = batch.remainingDois;
+      }
+
+      expect(formatted).toEqual(Array.from({ length: 57 }, (_, i) => bare(i)));
+      expect(remaining).toEqual([dois.slice(25), dois.slice(50), undefined]);
+      expect(notices).toEqual([
+        'Processed the first 25 of 57 distinct DOIs; pass the 32 in remainingDois as dois on the next call.',
+        'Processed the first 25 of 32 distinct DOIs; pass the 7 in remainingDois as dois on the next call.',
+        undefined,
+      ]);
+    });
+
+    it('lists every remaining DOI in content[] as typed', async () => {
+      const awkward = [
+        '10.1002/(SICI)1097-4571(199806)49:8<693::AID-ASI4>3.0.CO;2-O',
+        '10.1000/<r1:abc>',
+        '10.1000/a*b*c_d_`e`',
+        'https://doi.org/10.1038/nature12373?utm=x',
+      ];
+      const dois = [...Array.from({ length: 25 }, (_, i) => bare(i)), ...awkward];
+      const result = await settle(runToolContract(formatCitationsTool, { dois, format: 'text' }));
+
+      expect((result.structuredContent as Batch).remainingDois).toEqual(awkward);
+      expect(renderedText(textOf(result))).toContain(
+        `Remaining DOIs (4):\n${awkward.join('\n')}\n`,
+      );
+    });
+
+    it('counts distinct DOIs, not entries, and records a cut like every other clamp', async () => {
+      const repeated = Array.from({ length: 30 }, (_, i) => `10.1000/item-${i % 20}`);
+      const { result: whole, logs: quiet } = await runLogged({ dois: repeated, format: 'ris' });
+      expect(whole.structuredContent).not.toHaveProperty('remainingDois');
+      expect(whole.structuredContent).toMatchObject({
+        notice:
+          'Removed 10 duplicate DOIs (matched case-insensitively), preserving first-seen order.',
+      });
+      expect(quiet).toEqual([]);
+
+      const dois = [...repeated, ...Array.from({ length: 10 }, (_, i) => `10.1000/more-${i}`)];
+      const { result: cut, logs } = await runLogged({ dois, format: 'ris', style: 'ieee' });
+      expect((cut.structuredContent as Batch).remainingDois).toEqual(dois.slice(35));
+      expect((cut.structuredContent as Batch).notice).toBe(
+        'Processed the first 25 of 30 distinct DOIs; pass the 5 in remainingDois as dois on the next call. Removed 10 duplicate DOIs (matched case-insensitively), preserving first-seen order. Ignored style "ieee" because format "ris" does not use CSL styles.',
+      );
+      expect(logs).toEqual([
+        { tool: 'crossref_format_citations', param: 'dois', requested: 30, applied: 25 },
+      ]);
+    });
+
+    it.each([
+      { clamp: undefined, most: 500, offersRest: true },
+      { clamp: 'false', most: 25, offersRest: false },
+    ])('takes at most $most entries with CROSSREF_CLAMP_LIMITS=$clamp', async (posture) => {
+      vi.resetModules();
+      vi.stubEnv('CROSSREF_CLAMP_LIMITS', posture.clamp);
+      const { formatCitationsTool: tool } = await import(
+        '@/mcp-server/tools/definitions/format-citations.tool.js'
+      );
+      vi.unstubAllEnvs();
+
+      const { properties } = z.toJSONSchema(tool.input, { io: 'input' }) as unknown as {
+        properties: { dois: { minItems: number; maxItems: number; description: string } };
+      };
+      expect(properties.dois).toMatchObject({ minItems: 1, maxItems: posture.most });
+      expect(properties.dois.description.includes('remainingDois')).toBe(posture.offersRest);
+      expect(tool.description.includes('remainingDois')).toBe(posture.offersRest);
+
+      const accepts = (n: number) =>
+        tool.input.safeParse({ dois: Array(n).fill('10.1000/item'), format: 'ris' }).success;
+      expect([accepts(posture.most), accepts(posture.most + 1)]).toEqual([true, false]);
+    });
+
+    it('keeps a DOI that failed out of remainingDois', async () => {
+      http.reset();
+      http.route({ match: /\/transform$/, respond: () => new Response('', { status: 404 }) });
+      const dois = Array.from({ length: 26 }, (_, i) => bare(i));
+      const result = await settle(runToolContract(formatCitationsTool, { dois, format: 'ris' }));
+
+      const batch = result.structuredContent as Batch;
+      expect(batch.results.map((r) => r.status)).toEqual(Array(25).fill('error'));
+      expect(batch.remainingDois).toEqual([dois[25]]);
+    });
+  });
+
+  describe('a DOI as pasted (#133)', () => {
+    /** Crossref holds only `held`; every other DOI is a 404. */
+    function hold(held: string) {
+      http.route(
+        { match: transformUrl(held), respond: () => new Response('CITATION') },
+        { match: /\/transform$/, respond: () => new Response('', { status: 404 }) },
+      );
+    }
+    const cite = (dois: string[]) =>
+      settle(runToolContract(formatCitationsTool, { dois, format: 'bibtex' }));
+
+    it.each([
+      ['10.1038/s41586-020-2649-2.', '10.1038/s41586-020-2649-2.', '10.1038/s41586-020-2649-2'],
+      [
+        'https://doi.org/10.1016/S0140-6736%2820%2931180-6',
+        '10.1016/S0140-6736%2820%2931180-6',
+        '10.1016/S0140-6736(20)31180-6',
+      ],
+      [
+        'https://doi.org/10.1038/nature12373?utm=x',
+        '10.1038/nature12373?utm=x',
+        '10.1038/nature12373',
+      ],
+    ])(
+      'finds %s under its cleaned spelling, and names both in notice',
+      async (raw, first, found) => {
+        hold(found);
+        const result = await cite([raw]);
+
+        const notice = `No Crossref record was found for ${first}; it was found as ${found}.`;
+        expect(result.structuredContent).toEqual({
+          format: 'bibtex',
+          results: [{ doi: found, status: 'ok', citation: 'CITATION' }],
+          notice,
+        });
+        expect(textOf(result)).toContain(`## ${found} (ok)`);
+        expect(renderedText(textOf(result))).toContain(notice);
+        expect(http.calls.slice(0, 2).map(({ request }) => request.url)).toEqual([
+          transformUrl(first),
+          transformUrl(found),
+        ]);
+      },
+    );
+
+    it('names each respelled DOI of a batch in one sentence', async () => {
+      http.route(
+        { match: /\.\/transform$/, respond: () => new Response('', { status: 404 }) },
+        { match: /\/transform$/, respond: () => new Response('CITATION') },
+      );
+      const result = await cite(['10.1000/one.', '10.1000/two', '10.1000/three.']);
+      expect(result.structuredContent).toMatchObject({
+        notice:
+          'No Crossref record was found for 2 DOIs as given; each was found as the DOI after its arrow: 10.1000/one. → 10.1000/one; 10.1000/three. → 10.1000/three.',
+      });
+    });
+
+    it('cites a work once when two of the DOIs lead to it under one spelling', async () => {
+      http.route(
+        { match: /found(?:\.|%2C)\/transform$/, respond: () => new Response('', { status: 404 }) },
+        { match: /\/transform$/, respond: () => new Response('[1]M. R. Mehra, “Item.”') },
+        { match: UPDATE_CHECK, respond: answerUpdates({ '10.1000/found': [RETRACTION] }) },
+      );
+      const { structuredContent } = await settle(
+        runToolContract(formatCitationsTool, {
+          dois: ['10.1000/found.', '10.1000/other', '10.1000/found', '10.1000/found,'],
+          format: 'text',
+          style: 'ieee',
+        }),
+      );
+      expect(structuredContent).toMatchObject({
+        results: [
+          { doi: '10.1000/found', citation: '[1] M. R. Mehra, “Item.”' },
+          { doi: '10.1000/other', citation: '[2] M. R. Mehra, “Item.”' },
+        ],
+        notice:
+          'Crossref records updates to 1 cited work: 10.1000/found (retraction). updatedBy lists each notice. No Crossref record was found for 2 DOIs as given; each was found as the DOI after its arrow: 10.1000/found. → 10.1000/found; 10.1000/found, → 10.1000/found. Removed 2 duplicate DOIs (matched case-insensitively), preserving first-seen order.',
+      });
+      expect((structuredContent as { results: unknown[] }).results).toHaveLength(2);
+    });
+
+    it('never cuts a bare DOI at its ?', async () => {
+      hold('10.1038/nature12373');
+      const result = await cite(['10.1038/nature12373?utm=x']);
+      expect(result.structuredContent).toMatchObject({
+        results: [
+          {
+            doi: '10.1038/nature12373?utm=x',
+            reason: 'doi_not_found',
+            message: 'No Crossref record for DOI: 10.1038/nature12373?utm=x',
+          },
+        ],
+      });
+      expect(http.calls).toHaveLength(1);
+    });
+
+    it('reads every wrapped form as its DOI, and one DOI in two forms once', async () => {
+      hold('10.1038/nature12373');
+      const result = await cite([
+        ' 10.1038/nature12373 ',
+        'DOI: 10.1038/nature12373',
+        '<https://doi.org/10.1038/nature12373>',
+        'www.doi.org/10.1038/nature12373',
+        'https://doi.org/10.1038%2Fnature12373',
+      ]);
+      expect(result.structuredContent).toEqual({
+        format: 'bibtex',
+        results: [{ doi: '10.1038/nature12373', status: 'ok', citation: 'CITATION' }],
+        notice:
+          'Removed 4 duplicate DOIs (matched case-insensitively), preserving first-seen order.',
+      });
+      expect(http.calls).toHaveLength(2);
+    });
+  });
+
+  describe('citation text (#135, #136)', () => {
+    /** Bodies as Crossref sends them, cut to the values the conversion touches. */
+    const BODIES = {
+      bibtex:
+        ' @article{Barton_2012, title={HER2 status reported on Onco\n                    <i>type</i>\n                    DX}, volume={62}, DOI={10.3322/caac.21133}, publisher={Wiley}, year={2012}, month=Jan }\n',
+      ris: 'TY  - JOUR\nDO  - 10.3322/caac.21133\nTI  - HER2 status reported on Onco\n                    <i>type</i>\n                    DX\nPB  - Wiley\nER  - \n',
+      text: 'Barton, M. K. (2012). HER2 status reported on Onco\n                    <i>type</i>\n                    DX. CA, 62(2), 71–72. https://doi.org/10.3322/caac.21133\n',
+    };
+    const CITATIONS = {
+      bibtex:
+        '@article{Barton_2012, title={HER2 status reported on Onco type DX}, volume={62}, DOI={10.3322/caac.21133}, publisher={Wiley}, year={2012}, month=Jan }',
+      ris: 'TY  - JOUR\nDO  - 10.3322/caac.21133\nTI  - HER2 status reported on Onco type DX\nPB  - Wiley\nER  - ',
+      text: 'Barton, M. K. (2012). HER2 status reported on Onco type DX. CA, 62(2), 71–72. https://doi.org/10.3322/caac.21133',
+    };
+
+    it.each(['bibtex', 'ris', 'text'] as const)(
+      'reads deposited markup as text on both surfaces: %s',
+      async (format) => {
+        http.route({ match: /\/transform$/, respond: () => new Response(BODIES[format]) });
+        const result = await settle(
+          runToolContract(formatCitationsTool, { dois: ['10.3322/caac.21133'], format }),
+        );
+        expect(result.structuredContent).toMatchObject({
+          results: [{ status: 'ok', citation: CITATIONS[format] }],
+        });
+        expect(renderedText(textOf(result))).toContain(CITATIONS[format]);
+      },
+    );
+
+    /** `ieee` as Crossref formats it, one DOI to a request, and a DOI it has no record of. */
+    function routeIeee() {
+      http.route(
+        {
+          match: transformUrl('10.1000/missing'),
+          respond: () => new Response('', { status: 404 }),
+        },
+        {
+          match: /\/transform$/,
+          respond: (request) =>
+            new Response(
+              `[1]M. R. Mehra, “Item,” doi: ${decodeURIComponent(new URL(request.url).pathname.split('/')[2] ?? '')}.\n`,
+            ),
+        },
+      );
+    }
+    const ieee = (dois: string[]) =>
+      settle(runToolContract(formatCitationsTool, { dois, format: 'text', style: 'ieee' }));
+
+    it('numbers the citations of a numbered style, a failed DOI taking no number', async () => {
+      routeIeee();
+      const result = await ieee(['10.1000/a', '10.1000/missing', '10.1000/b']);
+      expect(result.structuredContent).toMatchObject({
+        results: [
+          { citation: '[1] M. R. Mehra, “Item,” doi: 10.1000/a.' },
+          { reason: 'doi_not_found' },
+          { citation: '[2] M. R. Mehra, “Item,” doi: 10.1000/b.' },
+        ],
+      });
+      expect(result.structuredContent).not.toHaveProperty('notice');
+      expect(renderedText(textOf(result))).toContain('[2] M. R. Mehra, “Item,” doi: 10.1000/b.');
+    });
+
+    it('leaves the numbers and says so when no title could be read to tell them by', async () => {
+      http.route(
+        { match: /\/transform$/, respond: () => new Response('1.Mehra, M. R. Item. J.\n') },
+        { match: UPDATE_CHECK, respond: () => new Response('', { status: 503 }) },
+      );
+      const result = await settle(
+        runToolContract(formatCitationsTool, {
+          dois: ['10.1000/a', '10.1000/b'],
+          format: 'text',
+          style: 'nature',
+        }),
+      );
+      const notice =
+        "The numbers of these citations were not set, because the titles that tell a style's number from a title starting with 1 could not be read. If the style is a numbered one, number them by their position in results.";
+      expect(result.structuredContent).toMatchObject({
+        results: [
+          { status: 'ok', citation: '1.Mehra, M. R. Item. J.' },
+          { status: 'ok', citation: '1.Mehra, M. R. Item. J.' },
+        ],
+        notice: `The check for updates did not run, so no citation here carries updatedBy. Call crossref_get_work for the updates recorded for one work. ${notice}`,
+      });
+      expect(renderedText(textOf(result))).toContain(notice);
+    });
+
+    it('says numbering starts over in each call when DOIs of a numbered style remain', async () => {
+      routeIeee();
+      const dois = Array.from({ length: 26 }, (_, i) => `10.1000/item-${i}`);
+      const { structuredContent } = await ieee(dois);
+      expect(structuredContent).toMatchObject({
+        notice:
+          'Processed the first 25 of 26 distinct DOIs; pass the 1 in remainingDois as dois on the next call. Numbering starts at 1 again in each call.',
+      });
+    });
+  });
+
+  it('puts every caveat in notice in one fixed order', async () => {
+    http.route(
+      { match: /respelled\.\/transform$/, respond: () => new Response('', { status: 404 }) },
+      { match: /\/transform$/, respond: () => new Response('CITATION') },
+      { match: UPDATE_CHECK, respond: answerUpdates({ '10.1000/item-0': [RETRACTION] }) },
+    );
+    const items = Array.from({ length: 24 }, (_, i) => `10.1000/item-${i}`);
+    const result = await settle(
+      runToolContract(formatCitationsTool, {
+        dois: ['10.1000/respelled.', '10.1234/a,b', ...items, '10.1000/item-0'],
+        format: 'ris',
+        style: 'ieee',
+      }),
+    );
+    expect((result.structuredContent as { notice: string }).notice).toBe(
+      [
+        'Crossref records updates to 1 cited work: 10.1000/item-0 (retraction). updatedBy lists each notice.',
+        'The check for updates did not cover 1 cited work: 10.1234/a,b. Call crossref_get_work for the updates recorded for one.',
+        'Processed the first 25 of 26 distinct DOIs; pass the 1 in remainingDois as dois on the next call.',
+        'No Crossref record was found for 10.1000/respelled.; it was found as 10.1000/respelled.',
+        'Removed 1 duplicate DOI (matched case-insensitively), preserving first-seen order.',
+        'Ignored style "ieee" because format "ris" does not use CSL styles.',
+      ].join(' '),
+    );
   });
 
   describe('404 per-item doi_not_found without doi.org lookups', () => {
@@ -456,7 +1033,7 @@ describe('crossref_format_citations', () => {
       );
 
       expect(result.isError).toBeFalsy();
-      expect(http.calls).toHaveLength(2);
+      expect(http.calls).toHaveLength(3);
       expect(http.calls.every((call) => new URL(call.request.url).origin === BASE_URL)).toBe(true);
       expect(result.structuredContent).toEqual({
         format: 'bibtex',
@@ -593,35 +1170,125 @@ describe('crossref_format_citations', () => {
       expect(vi.getTimerCount()).toBe(0);
     });
 
-    it('classifies a non-JSON HTML 406 on format=text as style_not_found without leaking HTML or URL', async () => {
-      http.route({
-        match: `${BASE_URL}/works/10.1038%2F171737a0/transform`,
-        respond: () =>
+    it('fails the call on a rejected style although a DOI with no citation came first', async () => {
+      startWithConfig({ mailto: undefined });
+      http.route({ match: transformUrl(GRANT), respond: notAcceptable });
+      http.route({ match: transformUrl('10.1038/171737a0'), respond: styleNotFound });
+
+      const result = await settle(
+        runToolContract(formatCitationsTool, {
+          dois: [GRANT, '10.1038/171737a0'],
+          format: 'text',
+          style: 'no-such-style',
+        }),
+      );
+
+      expect(errorOf(result)).toMatchObject({
+        code: JsonRpcErrorCode.ValidationError,
+        data: { reason: 'style_not_found', style: 'no-such-style' },
+      });
+    });
+  });
+
+  describe('406 per-item format_unavailable', () => {
+    it.each(['text', 'bibtex', 'ris'] as const)(
+      'keeps the other citations when Crossref cannot format one work as %s',
+      async (format) => {
+        http.route({
+          match: transformUrl('10.1038/171737a0'),
+          respond: () => new Response('WATSON and CRICK', { status: 200 }),
+        });
+        http.route({ match: transformUrl(GRANT), respond: notAcceptable });
+
+        const result = await settle(
+          runToolContract(formatCitationsTool, { dois: ['10.1038/171737a0', GRANT], format }),
+        );
+
+        expect(result.isError).toBeFalsy();
+        const message = `Crossref has a record for 10.55776/p37291 but cannot format it as ${format}. Call crossref_get_work for its metadata.`;
+        expect(result.structuredContent).toMatchObject({
+          results: [
+            { doi: '10.1038/171737a0', status: 'ok', citation: 'WATSON and CRICK' },
+            { doi: GRANT, status: 'error', reason: 'format_unavailable', message },
+          ],
+        });
+        expect(renderedText(textOf(result))).toContain(`Reason: format_unavailable — ${message}`);
+        expect(JSON.stringify(result)).not.toContain('No acceptable resource available');
+        expect(JSON.stringify(result)).not.toContain(BASE_URL);
+      },
+    );
+
+    it.each(['apa', 'no-such-style'])(
+      'returns per-item errors when no DOI can be formatted, with style %s',
+      async (style) => {
+        http.route({ match: /\/works\/.*\/transform$/, respond: notAcceptable });
+
+        const result = await settle(
+          runToolContract(formatCitationsTool, {
+            dois: [GRANT, '10.3030/101025814'],
+            format: 'text',
+            style,
+          }),
+        );
+
+        expect(result.isError).toBeFalsy();
+        expect(result.structuredContent).toMatchObject({
+          results: [
+            { doi: GRANT, status: 'error', reason: 'format_unavailable' },
+            { doi: '10.3030/101025814', status: 'error', reason: 'format_unavailable' },
+          ],
+        });
+        expect(http.calls).toHaveLength(2);
+      },
+    );
+
+    it.each<[string, () => Response]>([
+      [
+        'HTML',
+        () =>
           new Response('<html><body>Not Acceptable: unknown style</body></html>', {
             status: 406,
             headers: { 'content-type': 'text/html' },
           }),
-      });
+      ],
+      ['JSON with another code', () => Response.json({ code: 'other' }, { status: 406 })],
+      ['JSON null', () => new Response('null', { status: 406 })],
+      ['empty', () => new Response(null, { status: 406 })],
+      [
+        'over the byte bound',
+        () => new Response(`{"code":"style-not-found"${' '.repeat(200_000)}}`, { status: 406 }),
+      ],
+      [
+        'that never ends',
+        () =>
+          new Response(
+            new ReadableStream({
+              start: (c) => c.enqueue(new TextEncoder().encode('{"code":"style-not-found"')),
+            }),
+            { status: 406 },
+          ),
+      ],
+    ])(
+      'reads a 406 body that is %s as no citation, not a rejected style',
+      async (_kind, respond) => {
+        http.route({ match: transformUrl('10.1038/171737a0'), respond });
 
-      const result = await settle(
-        runToolContract(formatCitationsTool, {
-          dois: ['10.1038/171737a0'],
-          format: 'text',
-          style: 'nonexistent-style',
-        }),
-      );
+        const result = await settle(
+          runToolContract(formatCitationsTool, {
+            dois: ['10.1038/171737a0'],
+            format: 'text',
+            style: 'nonexistent-style',
+          }),
+        );
 
-      expect(result.isError).toBe(true);
-      const err = errorOf(result);
-      expect(err.code).toBe(JsonRpcErrorCode.ValidationError);
-      expect(err.data).toMatchObject({
-        reason: 'style_not_found',
-        retryable: false,
-        style: 'nonexistent-style',
-      });
-      expect(JSON.stringify(err)).not.toContain('<html>');
-      expect(JSON.stringify(err.data)).not.toContain(BASE_URL);
-    });
+        expect(result.isError).toBeFalsy();
+        expect(result.structuredContent).toMatchObject({
+          results: [{ doi: '10.1038/171737a0', status: 'error', reason: 'format_unavailable' }],
+        });
+        expect(JSON.stringify(result)).not.toContain('<html>');
+        expect(JSON.stringify(result)).not.toContain(BASE_URL);
+      },
+    );
   });
 
   describe('429 rate_limited fast abort and retry behavior', () => {
@@ -963,7 +1630,7 @@ describe('crossref_format_citations', () => {
       const result = await pending;
       expect(result.isError).toBeFalsy();
       expect(peakInFlight).toBe(1);
-      expect(http.calls).toHaveLength(3);
+      expect(http.calls).toHaveLength(4);
       expect(vi.getTimerCount()).toBe(0);
     });
 
@@ -1043,6 +1710,95 @@ describe('crossref_format_citations', () => {
         data: { reason: 'request_timeout' },
       });
       expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
+  describe('one request inside the batch', () => {
+    type Results = { results: Array<{ status: string; reason?: string; message?: string }> };
+
+    it('ends its retries at 25 s and leaves the DOIs after it their own', async () => {
+      http.route({
+        match: `${BASE_URL}/works/10.1038%2Fslow-504/transform`,
+        respond: answerAfter(9_000, () => new Response('no', { status: 504 })),
+      });
+      http.route({
+        match: `${BASE_URL}/works/10.1038%2Fok/transform`,
+        respond: () => new Response(' @article{OK}\n', { status: 200 }),
+      });
+      startWithConfig({ mailto: undefined });
+
+      const pending = runToolContract(formatCitationsTool, {
+        dois: ['10.1038/slow-504', '10.1038/ok'],
+        format: 'bibtex',
+      });
+      await vi.advanceTimersByTimeAsync(24_999);
+      expect(http.calls.map((c) => c.request.url)).not.toContain(
+        `${BASE_URL}/works/10.1038%2Fok/transform`,
+      );
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      const { results } = (await pending).structuredContent as Results;
+      expect(results).toEqual([
+        {
+          doi: '10.1038/slow-504',
+          status: 'error',
+          reason: 'request_timeout',
+          message: 'Crossref did not answer within the 25000ms request deadline.',
+        },
+        { doi: '10.1038/ok', status: 'ok', citation: '@article{OK}' },
+      ]);
+    });
+
+    it('reports the 429 the batch ran out of time to retry', async () => {
+      startWithConfig({ mailto: undefined, timeoutMs: 20_000 });
+      let sent = 0;
+      http.route({
+        match: `${BASE_URL}/works/10.1038%2Flimited/transform`,
+        respond: (req) =>
+          ++sent === 1
+            ? new Response('', { status: 429, headers: { 'retry-after': '3' } })
+            : hang(req),
+      });
+      http.route({ match: /\/works\/.*\/transform$/, respond: hang });
+
+      const pending = runToolContract(formatCitationsTool, {
+        dois: ['10.1038/slow-1', '10.1038/slow-2', '10.1038/limited'],
+        format: 'bibtex',
+      });
+      await vi.advanceTimersByTimeAsync(45_000);
+
+      expect(sent).toBe(2);
+      expect(errorOf(await pending)).toMatchObject({
+        code: JsonRpcErrorCode.RateLimited,
+        data: { reason: 'rate_limited', retryAfter: '3' },
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it('logs one line per DOI that failed, with its URL', async () => {
+      const logWarn = vi.spyOn(logger, 'warning').mockImplementation(() => {});
+      http.route({
+        match: /\/works\/10\.1038%2Fdown-\d\/transform$/,
+        respond: () => new Response('', { status: 503 }),
+      });
+      http.route({
+        match: `${BASE_URL}/works/10.1038%2Fmissing/transform`,
+        respond: () => new Response('Resource not found.', { status: 404 }),
+      });
+
+      await settle(
+        runToolContract(formatCitationsTool, {
+          dois: ['10.1038/down-1', '10.1038/missing', '10.1038/down-2'],
+          format: 'bibtex',
+        }),
+      );
+
+      const logged = logWarn.mock.calls.filter(
+        ([message]) => message === 'Crossref request failed',
+      );
+      expect(logged).toHaveLength(2);
+      expect(JSON.stringify(logged)).toContain(`${BASE_URL}/works/10.1038%2Fdown-1/transform`);
+      expect(JSON.stringify(logged)).toContain(`${BASE_URL}/works/10.1038%2Fdown-2/transform`);
     });
   });
 

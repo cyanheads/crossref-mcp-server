@@ -182,7 +182,7 @@ export function mdTextAtLineStart(value: string): string {
 }
 
 /** A line ending as CommonMark reads one — `\n`, `\r\n`, or `\r` alone — captured by a split. */
-const LINE_ENDING = /(\r\n?|\n)/;
+export const LINE_ENDING = /(\r\n?|\n)/;
 
 /**
  * Escape a deposited string for the content of the `- ` list item it opens, where it may run to

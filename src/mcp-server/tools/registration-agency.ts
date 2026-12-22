@@ -14,8 +14,8 @@
  * @module mcp-server/tools/registration-agency
  */
 
-import type { CslRecord, RegistrationLookup } from '@/services/crossref/crossref-service.js';
 import { formatDateParts, parseDateParts } from '@/services/crossref/date-parts.js';
+import type { CslRecord, RegistrationLookup } from '@/services/crossref/doi-registry.js';
 import { normalizeMarkupText, normalizeText } from '@/services/crossref/markup-text.js';
 
 /** One author of a citation, in the entry shape `crossref_get_work` gives an author. */
@@ -55,9 +55,10 @@ export type NotFoundDetail = {
 /**
  * Build the not-found message, hint, and agency for one registry answer. `message` and `recovery`
  * are the tool's own not-found text and declared recovery: the message leads every branch, and an
- * absent `data.recovery` leaves the declared recovery as the hint the framework sends. When the
- * registry lookup ran on a stripped DOI (e.g. without trailing punctuation), `lookupDoi` names it
- * in the registered branches so callers do not send the punctuated DOI to another agency.
+ * absent `data.recovery` leaves the declared recovery as the hint the framework sends. When
+ * Crossref was also asked for the DOI cleaned up, `lookupDoi` is that DOI and the one the registry
+ * answered for, and every branch names it: what the answer says is true of it, not of the DOI the
+ * message leads with, and it is the spelling to take to another agency.
  */
 export function notFoundDetail(args: {
   subject: 'doi' | 'prefix';
@@ -70,10 +71,13 @@ export function notFoundDetail(args: {
   const noun = subject === 'doi' ? 'DOI' : 'prefix';
   switch (lookup.kind) {
     case 'unknown':
-      return { message, data: {} };
+      return {
+        message: lookupDoi ? `${message} — Crossref has none for ${lookupDoi} either.` : message,
+        data: {},
+      };
     case 'unregistered':
       return {
-        message: `${message} — no registration agency has registered this ${noun}.`,
+        message: `${message} — no registration agency has registered ${lookupDoi ?? `this ${noun}`}.`,
         data: {
           recovery: {
             hint:

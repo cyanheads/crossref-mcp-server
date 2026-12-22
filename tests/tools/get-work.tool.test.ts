@@ -6,10 +6,10 @@
 import { z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, requestCancelled } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
-import { HtmlRenderer, Parser } from 'commonmark';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getWorkTool } from '@/mcp-server/tools/definitions/get-work.tool.js';
-import { blockText, renderedText } from '../helpers/content.js';
+import { blockText, commonmark, renderedText } from '../helpers/content.js';
+import { CALL_SCOPE, openCall } from '../helpers/mock-service.js';
 
 // Mock the service module so tests never hit the network
 vi.mock('@/services/crossref/crossref-service.js', async (importOriginal) => {
@@ -28,6 +28,7 @@ const mockPublishedVersions = vi.fn();
 
 beforeEach(() => {
   vi.mocked(getCrossrefService).mockReturnValue({
+    openCall,
     getWork: mockGetWork,
     getDoiRegistration: mockLookup,
     getPublishedVersions: mockPublishedVersions,
@@ -38,11 +39,6 @@ beforeEach(() => {
   mockPublishedVersions.mockReset();
   mockPublishedVersions.mockResolvedValue({ kind: 'found', total: 0, works: [] });
 });
-
-/** What a CommonMark reader shows for a Markdown document, as HTML. */
-function commonmark(markdown: string): string {
-  return new HtmlRenderer().render(new Parser().parse(markdown));
-}
 
 /** Minimal raw Crossref work record. */
 function makeRawWork(overrides: Record<string, unknown> = {}) {
@@ -603,11 +599,10 @@ describe('getWorkTool', () => {
     expect(blockText(getWorkTool.format!(result)[0])).toContain('**Published:** 2020');
   });
 
-  it('returns subject and language fields', async () => {
+  it('returns language and url fields', async () => {
     const ctx = createMockContext({ errors: getWorkTool.errors });
     mockGetWork.mockResolvedValue(
       makeRawWork({
-        subject: ['Genetics', 'Biochemistry'],
         language: 'en',
         URL: 'https://doi.org/10.1038/nature12373',
       }),
@@ -616,23 +611,23 @@ describe('getWorkTool', () => {
     const input = getWorkTool.input.parse({ doi: '10.1038/nature12373' });
     const result = await getWorkTool.handler(input, ctx);
 
-    expect(result.subject).toEqual(['Genetics', 'Biochemistry']);
     expect(result.language).toBe('en');
     expect(result.url).toBe('https://doi.org/10.1038/nature12373');
   });
 
   /**
-   * CommonMark continues a list item's paragraph onto a non-blank line written straight after
-   * it, so a label pushed directly under the last author bullet is read as more of that author.
+   * Crossref withdrew its subject codes in 2024. A record that still carried some would return
+   * without them, since the output declares no field for one.
    */
-  it('keeps the subject line out of the author list above it', async () => {
+  it('returns no subject for a record that carries one', async () => {
     mockGetWork.mockResolvedValue(makeRawWork({ subject: ['Genetics', 'Biochemistry'] }));
 
     const result = await runToolContract(getWorkTool, { doi: '10.1038/nature12373' });
-    const html = result.content.map((block) => commonmark(blockText(block))).join('');
 
-    expect(html).toContain('<p><strong>Subjects:</strong> Genetics, Biochemistry</p>');
-    expect(html).not.toMatch(/<li>(?:(?!<\/li>)[\s\S])*Subjects/);
+    expect(result.isError).toBeFalsy();
+    expect(result.structuredContent).not.toHaveProperty('subject');
+    expect(result.content.map(blockText).join('\n')).not.toMatch(/Subjects|Genetics/);
+    expect(Object.keys(getWorkTool.output.shape)).not.toContain('subject');
   });
 
   it('decodes HTML entities in title and abstract', async () => {
@@ -984,13 +979,12 @@ describe('getWorkTool', () => {
     expect(result.title).toBe('In vivo CRISPR biosensing');
   });
 
-  it('decodes entities in publisher, funder names, subjects, and affiliations', async () => {
+  it('decodes entities in publisher, funder names, and affiliations', async () => {
     const ctx = createMockContext({ errors: getWorkTool.errors });
     mockGetWork.mockResolvedValue(
       makeRawWork({
         publisher: 'Taylor &amp; Francis',
         funder: [{ name: 'Bill &amp; Melinda Gates Foundation', DOI: '10.13039/100000865' }],
-        subject: ['Ecology, Evolution, Behavior &amp; Systematics'],
         author: [
           {
             given: 'Jane',
@@ -1006,18 +1000,145 @@ describe('getWorkTool', () => {
 
     expect(result.publisher).toBe('Taylor & Francis');
     expect(result.funders?.[0]?.name).toBe('Bill & Melinda Gates Foundation');
-    expect(result.subject?.[0]).toBe('Ecology, Evolution, Behavior & Systematics');
     expect(result.authors?.[0]?.affiliation?.[0]?.name).toBe('Dept. of Ecology & Evolution');
   });
 
-  it('uses subtitle/short-title as subtitle when present', async () => {
-    const ctx = createMockContext({ errors: getWorkTool.errors });
-    mockGetWork.mockResolvedValue(makeRawWork({ subtitle: ['A systematic review'] }));
+  /** The short title stands in for a subtitle on this tool alone, and only where there is none. */
+  it.each([
+    [
+      'a subtitle',
+      { subtitle: ['A systematic review'], 'short-title': ['Cas9'] },
+      'A systematic review',
+    ],
+    ['a short title and no subtitle', { 'short-title': ['Cas9'] }, 'Cas9'],
+    ['a short title beside a blank subtitle', { subtitle: [''], 'short-title': ['Cas9'] }, 'Cas9'],
+    ['a blank short title', { subtitle: [], 'short-title': [' '] }, undefined],
+    ['neither', { subtitle: [], 'short-title': [] }, undefined],
+  ])('reads the subtitle of a record depositing %s', async (_, deposit, subtitle) => {
+    mockGetWork.mockResolvedValue(makeRawWork(deposit));
 
-    const input = getWorkTool.input.parse({ doi: '10.1038/nature12373' });
-    const result = await getWorkTool.handler(input, ctx);
+    const result = await runToolContract(getWorkTool, { doi: '10.1038/nature12373' });
+    const structured = result.structuredContent as Record<string, unknown>;
 
-    expect(result.subtitle).toBe('A systematic review');
+    expect('subtitle' in structured).toBe(subtitle !== undefined);
+    expect(structured.subtitle).toBe(subtitle);
+    expect(result.content.map(blockText).join('\n').split('\n').slice(0, 2)).toEqual([
+      '## Cas9 in mammals',
+      subtitle === undefined ? '' : `*${subtitle}*`,
+    ]);
+  });
+
+  /** Publishers deposit an edition as free text. It is relayed as they typed it. */
+  it.each([
+    ['2', '**Edition:** 2'],
+    ['0', '**Edition:** 0'],
+    ['PRIMERA EDICIÓN', '**Edition:** PRIMERA EDICIÓN'],
+    ['3rd *rev.* ed.', '**Edition:** 3rd \\*rev.\\* ed.'],
+    ['', undefined],
+    [' \n', undefined],
+  ])('relays edition number %j', async (edition, line) => {
+    mockGetWork.mockResolvedValue(makeRawWork({ 'edition-number': edition }));
+
+    const result = await runToolContract(getWorkTool, { doi: '10.1038/nature12373' });
+    const structured = result.structuredContent as Record<string, unknown>;
+    const lines = result.content.map(blockText).join('\n').split('\n');
+
+    expect('editionNumber' in structured).toBe(line !== undefined);
+    expect(structured.editionNumber).toBe(line === undefined ? undefined : edition);
+    expect(lines.filter((l) => l.startsWith('**Edition:**'))).toEqual(line ? [line] : []);
+  });
+
+  /** Observed on live records: a publisher of `""`, and a second container title of `""`. */
+  it('omits a publisher, a location, and a container title deposited blank', async () => {
+    mockGetWork.mockResolvedValue(
+      makeRawWork({
+        publisher: '',
+        'publisher-location': ' ',
+        'container-title': ['Developments in Integrated Environmental Assessment', ''],
+      }),
+    );
+
+    const result = await runToolContract(getWorkTool, { doi: '10.1038/nature12373' });
+    const text = result.content.map(blockText).join('\n');
+
+    expect(result.structuredContent).not.toHaveProperty('publisher');
+    expect(result.structuredContent).not.toHaveProperty('publisherLocation');
+    expect(result.structuredContent).toMatchObject({
+      containerTitle: 'Developments in Integrated Environmental Assessment',
+      containerTitles: ['Developments in Integrated Environmental Assessment'],
+    });
+    expect(text.split('\n')).toContain(
+      '**Journal/Container:** Developments in Integrated Environmental Assessment',
+    );
+    expect(text).not.toContain('**Publisher');
+  });
+
+  it('returns neither container field for a container title deposited as [""]', async () => {
+    mockGetWork.mockResolvedValue(makeRawWork({ 'container-title': [''] }));
+
+    const result = await runToolContract(getWorkTool, { doi: '10.1038/nature12373' });
+
+    expect(result.structuredContent).not.toHaveProperty('containerTitle');
+    expect(result.structuredContent).not.toHaveProperty('containerTitles');
+  });
+
+  /** Translators are a list of their own, whole on every author page, after the editors. */
+  it('returns every translator whole beside a cut author page, after the editors', async () => {
+    mockGetWork.mockResolvedValue(
+      makeRawWork({
+        author: makeAuthors(40),
+        editor: [{ given: 'Dean', family: 'Moyar', sequence: 'first' }],
+        translator: [
+          {
+            given: 'Lucie',
+            family: 'Mayer',
+            sequence: 'first',
+            ORCID: 'https://orcid.org/0000-0002-1825-0097',
+            affiliation: [{ name: 'Université de Montréal' }],
+            role: [{ role: 'translator', vocabulary: 'crossref' }],
+          },
+          { name: 'Collectif *Traduire*', sequence: 'additional' },
+        ],
+      }),
+    );
+
+    const result = await runToolContract(getWorkTool, { doi: '10.1038/nature12373', limit: 1 });
+    const text = result.content.map(blockText).join('\n');
+
+    expect(result.structuredContent).toMatchObject({
+      authorCount: 40,
+      translators: [
+        {
+          given: 'Lucie',
+          family: 'Mayer',
+          sequence: 'first',
+          orcid: 'https://orcid.org/0000-0002-1825-0097',
+          affiliation: [{ name: 'Université de Montréal' }],
+        },
+        { name: 'Collectif *Traduire*', sequence: 'additional' },
+      ],
+    });
+    expect(text).toContain(
+      [
+        '**Editors:**',
+        '- Dean Moyar (first)',
+        '',
+        '**Translators:**',
+        '- Lucie Mayer [ORCID: https://orcid.org/0000-0002-1825-0097] (first) — Université de Montréal',
+        '- Collectif \\*Traduire\\* (additional)',
+        '',
+        '**Authors:** showing 1 of 40, starting at index 0',
+      ].join('\n'),
+    );
+  });
+
+  it('omits translators for a list deposited empty', async () => {
+    mockGetWork.mockResolvedValue(makeRawWork({ translator: [] }));
+
+    const result = await runToolContract(getWorkTool, { doi: '10.1038/nature12373' });
+
+    expect(result.structuredContent).not.toHaveProperty('translators');
+    expect(result.content.map(blockText).join('\n')).not.toContain('**Translators:**');
   });
 
   it('normalizes author ORCID and affiliation', async () => {
@@ -1325,7 +1446,11 @@ describe('getWorkTool', () => {
       mockLookup.mockResolvedValue({ kind: 'registered', agency: 'DataCite' });
       const { error, text } = await notFound('https://doi.org/10.5281/zenodo.3242074');
 
-      expect(mockLookup).toHaveBeenCalledWith('10.5281/zenodo.3242074', expect.anything());
+      expect(mockLookup).toHaveBeenCalledWith(
+        '10.5281/zenodo.3242074',
+        expect.anything(),
+        CALL_SCOPE,
+      );
       expect(error.message).toBe(
         'No Crossref record for DOI: 10.5281/zenodo.3242074 — it is registered with DataCite, not Crossref.',
       );
@@ -1484,7 +1609,7 @@ describe('getWorkTool', () => {
       const input = getWorkTool.input.parse({ doi: wrapped });
       const result = await getWorkTool.handler(input, ctx);
 
-      expect(mockGetWork).toHaveBeenCalledWith('10.1038/nature12373', ctx);
+      expect(mockGetWork).toHaveBeenCalledWith('10.1038/nature12373', ctx, CALL_SCOPE);
       expect(result.doi).toBe('10.1038/nature12373');
     });
 
@@ -1504,8 +1629,65 @@ describe('getWorkTool', () => {
       expect(blockText(result.content?.[0])).toContain('10.9999/missing');
     });
 
+    /** The reading is tabled in `doi.test.ts`; these cases prove this tool wires both halves in. */
+    it.each([
+      ' 10.1038/nature12373 ',
+      '<https://doi.org/10.1038/nature12373>',
+      'DOI: 10.1038/nature12373',
+      'www.doi.org/10.1038/nature12373',
+      '10.1038%2Fnature12373',
+    ])('reads the pasted form %j in one request, with no notice', async (pasted) => {
+      mockGetWork.mockResolvedValue(makeRawWork());
+
+      const result = await runToolContract(getWorkTool, { doi: pasted });
+
+      expect(result.isError).toBeFalsy();
+      expect(mockGetWork.mock.calls.map(([doi]) => doi)).toEqual(['10.1038/nature12373']);
+      expect(result.structuredContent).not.toHaveProperty('notice');
+    });
+
+    it('finds a percent-encoded link after a 404 and names both DOIs, on both surfaces', async () => {
+      const found = '10.1016/S0140-6736(20)31180-6';
+      mockGetWork.mockImplementation((doi: string) =>
+        Promise.resolve(doi === found ? makeRawWork({ DOI: found.toLowerCase() }) : null),
+      );
+
+      const result = await runToolContract(getWorkTool, {
+        doi: 'https://doi.org/10.1016/S0140-6736%2820%2931180-6',
+      });
+      const notice =
+        'No Crossref record was found for 10.1016/S0140-6736%2820%2931180-6; it was found as 10.1016/S0140-6736(20)31180-6.';
+
+      expect(result.isError).toBeFalsy();
+      expect(mockGetWork.mock.calls.map(([doi]) => doi)).toEqual([
+        '10.1016/S0140-6736%2820%2931180-6',
+        found,
+      ]);
+      expect(result.structuredContent).toMatchObject({ doi: found.toLowerCase(), notice });
+      expect(renderedText(result.content.map(blockText).join('\n'))).toContain(notice);
+    });
+
+    it('names the cleaned DOI no agency has registered', async () => {
+      mockGetWork.mockResolvedValue(null);
+      mockLookup.mockResolvedValue({ kind: 'unregistered' });
+
+      const result = await runToolContract(getWorkTool, {
+        doi: 'https://doi.org/10.1038/nature99999%28x%29',
+      });
+
+      expect(result.isError).toBe(true);
+      expect(mockLookup.mock.calls.map(([doi]) => doi)).toEqual(['10.1038/nature99999(x)']);
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          message:
+            'No Crossref record for DOI: 10.1038/nature99999%28x%29 — no registration agency has registered 10.1038/nature99999(x).',
+          data: { reason: 'doi_not_found', doi: '10.1038/nature99999%28x%29' },
+        },
+      });
+    });
+
     it('still rejects a string that is not a DOI in any of those forms', () => {
-      // The unwrapping is one-to-one, not a search for a DOI anywhere in the argument.
+      // Only wrapping comes off: a DOI is never searched for in other text.
       for (const bad of ['nature12373', 'https://doi.org/nature12373', '10.1038', 'doi:']) {
         expect(getWorkTool.input.safeParse({ doi: bad }).success, bad).toBe(false);
       }
@@ -1529,6 +1711,21 @@ describe('getWorkTool', () => {
       if (originalMailto === undefined) delete process.env.CROSSREF_MAILTO;
       else process.env.CROSSREF_MAILTO = originalMailto;
     }
+  });
+});
+
+describe('getWorkTool texts', () => {
+  /** What a client loads says what comes back, not how many requests it took to read it. */
+  it('names no request, status, or retired field in its description and schemas', () => {
+    const texts = JSON.stringify([
+      getWorkTool.description,
+      z.toJSONSchema(getWorkTool.input, { io: 'input' }),
+      z.toJSONSchema(wireSchema, { io: 'output' }),
+    ]);
+    expect(texts).not.toMatch(
+      /second request|one request|\b404\b|\/works\/|subject classification/i,
+    );
+    expect(texts).toContain('a posted-content record of subtype preprint also carries');
   });
 });
 
@@ -2570,6 +2767,22 @@ describe('getWorkTool published versions', () => {
     expect(structured.publishedVersions).toEqual([expect.objectContaining({ doi: ARTICLE.DOI })]);
   });
 
+  it('omits a blank title of a published version, on both surfaces', async () => {
+    mockGetWork.mockResolvedValue(makePreprint());
+    mockPublishedVersions.mockResolvedValue({
+      kind: 'found',
+      total: 1,
+      works: [{ DOI: '10.1000/b', type: 'journal-article', title: [''] }],
+    });
+
+    const { result, structured } = await run();
+
+    expect(structured.publishedVersions).toEqual([{ doi: '10.1000/b', type: 'journal-article' }]);
+    expect(result.content.map(blockText).join('\n').split('\n')).toContain(
+      '- 10.1000/b (journal-article)',
+    );
+  });
+
   it('removes markup from a title as work titles are, and escapes what is left on content[]', async () => {
     mockGetWork.mockResolvedValue(makePreprint());
     mockPublishedVersions.mockResolvedValue({
@@ -2685,7 +2898,7 @@ describe('getWorkTool trailing punctuation retry (#127)', () => {
     expect(mockGetWork.mock.calls[1]?.[0]).toBe(stripped);
     expect(mockLookup).not.toHaveBeenCalled();
 
-    const expectedNotice = `No Crossref record was found for ${stripped}.; retried without trailing punctuation as ${stripped}.`;
+    const expectedNotice = `No Crossref record was found for ${stripped}.; it was found as ${stripped}.`;
     expect(result.structuredContent).toMatchObject({
       doi: '10.1038/s41586-020-2649-2',
       notice: expectedNotice,
@@ -2704,7 +2917,7 @@ describe('getWorkTool trailing punctuation retry (#127)', () => {
     expect(mockGetWork).toHaveBeenCalledTimes(2);
     expect(mockGetWork.mock.calls[1]?.[0]).toBe(stripped);
     expect((result.structuredContent as { notice?: string }).notice).toBe(
-      `No Crossref record was found for ${stripped}).; retried without trailing punctuation as ${stripped}.`,
+      `No Crossref record was found for ${stripped}).; it was found as ${stripped}.`,
     );
   });
 
@@ -2720,7 +2933,7 @@ describe('getWorkTool trailing punctuation retry (#127)', () => {
     const res2 = await runToolContract(getWorkTool, { doi: balanced });
     expect(res2.isError).toBe(true);
     expect(mockGetWork).toHaveBeenCalledTimes(1);
-    expect(mockLookup).toHaveBeenCalledWith(balanced, expect.anything());
+    expect(mockLookup).toHaveBeenCalledWith(balanced, expect.anything(), CALL_SCOPE);
   });
 
   it('skips both retry and stripped doiRA lookup when stripping leaves an empty suffix (10.1038/.)', async () => {
@@ -2731,9 +2944,9 @@ describe('getWorkTool trailing punctuation retry (#127)', () => {
 
     expect(result.isError).toBe(true);
     expect(mockGetWork).toHaveBeenCalledTimes(1);
-    expect(mockGetWork).toHaveBeenCalledWith('10.1038/.', expect.anything());
+    expect(mockGetWork).toHaveBeenCalledWith('10.1038/.', expect.anything(), CALL_SCOPE);
     expect(mockLookup).toHaveBeenCalledTimes(1);
-    expect(mockLookup).toHaveBeenCalledWith('10.1038/.', expect.anything());
+    expect(mockLookup).toHaveBeenCalledWith('10.1038/.', expect.anything(), CALL_SCOPE);
     expect(result.structuredContent).toMatchObject({
       error: { data: { reason: 'doi_not_found', doi: '10.1038/.' } },
     });
@@ -2763,7 +2976,7 @@ describe('getWorkTool trailing punctuation retry (#127)', () => {
 
     expect(result.isError).toBe(true);
     expect(mockGetWork).toHaveBeenCalledTimes(2);
-    expect(mockLookup).toHaveBeenCalledWith(stripped, expect.anything());
+    expect(mockLookup).toHaveBeenCalledWith(stripped, expect.anything(), CALL_SCOPE);
     const { error } = result.structuredContent as {
       error: { message: string; data: Record<string, unknown> };
     };
@@ -2799,9 +3012,13 @@ describe('getWorkTool trailing punctuation retry (#127)', () => {
     const result = await runToolContract(getWorkTool, { doi: `${callerDoi}.` });
 
     expect(result.isError).toBeFalsy();
-    expect(mockPublishedVersions).toHaveBeenCalledWith([rawDoi, callerDoi], expect.anything());
+    expect(mockPublishedVersions).toHaveBeenCalledWith(
+      [rawDoi, callerDoi],
+      expect.anything(),
+      CALL_SCOPE,
+    );
     expect((result.structuredContent as { notice?: string }).notice).toBe(
-      `No Crossref record was found for ${callerDoi}.; retried without trailing punctuation as ${callerDoi}.`,
+      `No Crossref record was found for ${callerDoi}.; it was found as ${callerDoi}.`,
     );
   });
 });
@@ -2875,7 +3092,7 @@ describe('getWorkTool DOI aliases (#128)', () => {
     const result = await runToolContract(getWorkTool, { doi: '10.2307/1164009.' });
 
     const expected =
-      "No Crossref record was found for 10.2307/1164009.; retried without trailing punctuation as 10.2307/1164009. Crossref has aliased 10.2307/1164009 to 10.3102/01623737004002141; this is that DOI's record.";
+      "No Crossref record was found for 10.2307/1164009.; it was found as 10.2307/1164009. Crossref has aliased 10.2307/1164009 to 10.3102/01623737004002141; this is that DOI's record.";
     expect(result.structuredContent).toMatchObject({
       doi: '10.3102/01623737004002141',
       aliases: ['10.2307/1164009'],

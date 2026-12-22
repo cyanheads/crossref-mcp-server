@@ -10,9 +10,8 @@
 import { readFileSync } from 'node:fs';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createFetchMock, runToolContract } from '@cyanheads/mcp-ts-core/testing';
-import { HtmlRenderer, Parser } from 'commonmark';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderedText } from '../helpers/content.js';
+import { commonmark, renderedText } from '../helpers/content.js';
 import { hang, type ToolResult, textOf, workList } from '../helpers/crossref-responses.js';
 
 vi.mock('@/config/server-config.js', () => ({
@@ -141,6 +140,30 @@ const GRANT_AND_REVIEW_KEYS = [
  */
 const PUBLISHED_VERSION_KEYS = ['publishedVersions'] as const;
 
+/**
+ * The deposited fields added after those: what identifies an edition or a translation of a work,
+ * and the times Crossref registered its DOI and last took a deposit for it. Every record carries
+ * the two times.
+ */
+const EDITION_AND_REGISTRATION_FIELDS = [
+  'original-title',
+  'edition-number',
+  'publisher-location',
+  'translator',
+  'created',
+  'deposited',
+] as const;
+
+/** The output keys those fields project to. */
+const EDITION_AND_REGISTRATION_KEYS = [
+  'originalTitle',
+  'editionNumber',
+  'publisherLocation',
+  'translators',
+  'created',
+  'deposited',
+] as const;
+
 type Message = Record<string, unknown>;
 
 /** The fixture file name a DOI is captured under. */
@@ -183,8 +206,8 @@ function lookedUp(request: Request): string[] {
 }
 
 /**
- * The same record with every citation, update, relation, origin, trial, assertion, grant, and
- * review field, and its member, removed.
+ * The same record with every citation, update, relation, origin, trial, assertion, grant, review,
+ * edition, and registration field, and its member, removed.
  */
 function stripped(doi: string): { message: Message } {
   const body = captured(doi);
@@ -194,6 +217,7 @@ function stripped(doi: string): { message: Message } {
     ...ORIGIN_FIELDS,
     ...TRIAL_AND_ASSERTION_FIELDS,
     ...GRANT_AND_REVIEW_FIELDS,
+    ...EDITION_AND_REGISTRATION_FIELDS,
   ])
     delete message[field];
   delete message.member;
@@ -245,17 +269,13 @@ function structured(result: ToolResult): Record<string, unknown> {
   return { ...(result.structuredContent as Record<string, unknown>) };
 }
 
-/** What a CommonMark reader shows for a Markdown document, as HTML. */
-function commonmark(markdown: string): string {
-  return new HtmlRenderer().render(new Parser().parse(markdown));
-}
-
 /**
  * What every captured record returned before the citation, update, and relation fields existed.
  * The first file holds each record's structured output minus the keys those fields, the
- * container and member fields, the origin fields, the trial and assertion fields, and the grant
- * and review fields add, and the published versions a preprint's second request adds, and the
- * notice on the records whose notice now also names their updates.
+ * container and member fields, the origin fields, the trial and assertion fields, the grant and
+ * review fields, and the edition and registration fields add, and the published versions a
+ * preprint's second request adds, and the notice on the records whose notice now also names their
+ * updates.
  * The grants and peer reviews in it were captured after the others, so their entries hold what
  * the server returned for them before grant and review fields existed. The second holds both
  * whole surfaces for each record with those fields and its member removed from the deposit — a
@@ -277,6 +297,7 @@ describe('crossref_get_work output that predates the citation and update fields'
         ...TRIAL_AND_ASSERTION_KEYS,
         ...GRANT_AND_REVIEW_KEYS,
         ...PUBLISHED_VERSION_KEYS,
+        ...EDITION_AND_REGISTRATION_KEYS,
       ])
         delete sc[key];
       if (captured(doi).message.author === undefined) delete sc.offset;
@@ -684,6 +705,153 @@ describe('crossref_get_work container titles', () => {
     expect(structured(result)).not.toHaveProperty('containerTitle');
     expect(structured(result)).not.toHaveProperty('containerTitles');
     expect(textOf(result)).not.toContain('**Journal/Container:**');
+  });
+});
+
+/** A congress abstract whose only title is deposited as the original one, beside `title: [""]`. */
+const UNTITLED = '10.5980/jpnjurol.98.194_2';
+const UNTITLED_ORIGINAL =
+  'WS4-3 SELDI-TOF MSを用いた、前立腺癌再燃に関する蛋白の同定(新規腫瘍マーカーの臨床応用, 第95回日本泌尿器科学会総会)';
+
+/**
+ * The titles are one shared projection and set of lines, tabled in `work-titles.test.ts`; these
+ * cases prove crossref_get_work wires them in, on captured records.
+ */
+describe('crossref_get_work titles', () => {
+  beforeEach(() => serve(captured));
+
+  it('heads a record whose title is blank with its original title, labelled, on both surfaces', async () => {
+    expect(captured(UNTITLED).message.title).toEqual(['']);
+    const result = await getWork(UNTITLED);
+    const text = textOf(result);
+
+    expect(structured(result)).not.toHaveProperty('title');
+    expect(structured(result).originalTitle).toBe(UNTITLED_ORIGINAL);
+    expect(text.split('\n')[0]).toBe(`## ${UNTITLED_ORIGINAL} (original title)`);
+    expect(text).not.toContain('**Original title:**');
+  });
+
+  it('gives an original title beside a different title its own line', async () => {
+    const body = captured('10.1038/s41586-020-2649-2');
+    serve(() => ({
+      message: { ...body.message, 'original-title': ['Programación <i>matricial</i> con NumPy'] },
+    }));
+    const result = await getWork('10.1038/s41586-020-2649-2');
+    const lines = textOf(result).split('\n');
+
+    expect(structured(result)).toMatchObject({
+      title: 'Array programming with NumPy',
+      originalTitle: 'Programación matricial con NumPy',
+    });
+    expect(lines[0]).toBe('## Array programming with NumPy');
+    expect(lines).toContain('**Original title:** Programación matricial con NumPy');
+  });
+
+  it('omits an original title that repeats the title', async () => {
+    const doi = '10.1093/oxfordhb/9780199355228.001.0001';
+    expect(captured(doi).message['original-title']).toEqual(['The Oxford Handbook of Hegel']);
+    const result = await getWork(doi);
+
+    expect(structured(result).title).toBe('The Oxford Handbook of Hegel');
+    expect(structured(result)).not.toHaveProperty('originalTitle');
+    expect(textOf(result)).not.toContain('original title');
+    expect(textOf(result)).not.toContain('**Original title:**');
+  });
+
+  it('omits a blank subtitle, and its line', async () => {
+    expect(captured('10.4028/b-orkie8').message.subtitle).toEqual(['']);
+    const result = await getWork('10.4028/b-orkie8');
+
+    expect(structured(result)).not.toHaveProperty('subtitle');
+    expect(textOf(result).split('\n').slice(0, 3)).toEqual([
+      '## Journal of Nano Research Vol. 53',
+      '',
+      '**DOI:** 10.4028/b-orkie8 | **Type:** book',
+    ]);
+  });
+});
+
+describe('crossref_get_work edition, publisher location, and translators', () => {
+  beforeEach(() => serve(captured));
+
+  it('returns the edition and location of a book on both surfaces', async () => {
+    const result = await getWork('10.4324/9781032694238');
+    const lines = textOf(result).split('\n');
+
+    expect(structured(result)).toMatchObject({ editionNumber: '1', publisherLocation: 'London' });
+    expect(lines).toContain('**Edition:** 1');
+    expect(lines).toContain('**Publisher location:** London');
+  });
+
+  it('reads a location deposited over five lines as one', async () => {
+    const result = await getWork('10.4135/cqresrre20081017');
+    const location = '2455 Teller Road, Thousand Oaks California 91320 United States';
+
+    expect(structured(result).publisherLocation).toBe(location);
+    expect(textOf(result).split('\n')).toContain(`**Publisher location:** ${location}`);
+  });
+
+  it('returns a translator in the entry shape editors have, ahead of the authors', async () => {
+    const result = await getWork('10.7202/1116509ar');
+    const text = textOf(result);
+
+    expect(structured(result).translators).toEqual([
+      { given: 'Lucie', family: 'Mayer', sequence: 'additional' },
+    ]);
+    expect(commonmark(text)).toContain(
+      '<p><strong>Translators:</strong></p>\n<ul>\n<li>Lucie Mayer (additional)</li>\n</ul>\n<p><strong>Authors:</strong>',
+    );
+  });
+
+  it('omits every one, and its line, on a record depositing none', async () => {
+    const result = await getWork('10.4028/b-orkie8');
+
+    for (const key of ['originalTitle', 'editionNumber', 'publisherLocation', 'translators'])
+      expect(structured(result), key).not.toHaveProperty(key);
+    expect(textOf(result)).not.toMatch(
+      /\*\*(Original title|Edition|Publisher location|Translators):\*\*/,
+    );
+  });
+});
+
+/**
+ * Both times are one shared projection and line, tabled in `work-dates.test.ts`; this case proves
+ * crossref_get_work wires them in.
+ */
+describe('crossref_get_work registration and deposit times', () => {
+  it('returns both on both surfaces, each apart from the publication date', async () => {
+    serve(captured);
+    const result = await getWork('10.1038/s41586-020-2649-2');
+    const lines = textOf(result).split('\n');
+
+    expect(structured(result)).toMatchObject({
+      created: '2020-09-17T16:48:17Z',
+      deposited: '2024-08-13T22:15:12Z',
+      published: { year: 2020, month: 9, day: 16 },
+    });
+    expect(lines).toContain('**Published:** 2020-09-16');
+    expect(lines).toContain('**Registered:** 2020-09-17T16:48:17Z');
+    expect(lines).toContain('**Deposited:** 2024-08-13T22:15:12Z');
+  });
+});
+
+/**
+ * The table marks are the abstract normalizer's, tabled in `markup-text.test.ts`; this case proves
+ * they reach a caller, as literal text on the Markdown surface.
+ */
+describe('crossref_get_work abstract tables', () => {
+  it('writes the rows and cells of a deposited table apart on both surfaces', async () => {
+    serve(captured);
+    const result = await getWork('10.1136/gut.2010.223362.28');
+    const table =
+      'Abstract P02 Table 1 Results || | Control | PBC non-fatigued | PBC fatigued || Torsion to endocardial strain ratio | 0.46±0.14 | 0.44±0.12 | 0.70±0.13* || Peak torsion | 6.3±1.9 | 5.6±1.4 | 7.9±1.4* || Peak endocardial circumferential strain | 18.9±1.6 | 19.0±2.0 | 16.5±2.4* || * p <0.05 by ANOVA.';
+
+    expect(structured(result).abstract).toContain(table);
+    const line = textOf(result)
+      .split('\n')
+      .find((l) => l.includes('Abstract P02 Table 1 Results'));
+    expect(line).toContain('Results || | Control | PBC non-fatigued | PBC fatigued ||');
+    expect(renderedText(textOf(result))).toContain(table);
   });
 });
 
@@ -1924,7 +2092,7 @@ describe('crossref_get_work published versions', () => {
     expect(sc.doi).toBe('10.3102/01623737004002141');
     expect(sc.aliases).toEqual(['10.2307/1164009']);
     const expected =
-      "No Crossref record was found for 10.2307/1164009.; retried without trailing punctuation as 10.2307/1164009. Crossref has aliased 10.2307/1164009 to 10.3102/01623737004002141; this is that DOI's record.";
+      "No Crossref record was found for 10.2307/1164009.; it was found as 10.2307/1164009. Crossref has aliased 10.2307/1164009 to 10.3102/01623737004002141; this is that DOI's record.";
     expect(sc.notice).toBe(expected);
     expect(textOf(result)).toContain('**Aliases:** 10.2307/1164009');
     expect(renderedText(textOf(result))).toContain(expected);

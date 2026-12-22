@@ -1,16 +1,21 @@
 /**
- * @fileoverview The dated facts a work record deposits beside its publication date, tabled once
- * at their shared seam: the projection crossref_get_work and crossref_search_works both return and
- * the Markdown line both render. Each case reads one deposit through both, so a shape the line
- * renders differently from the structured value fails here rather than on one tool alone.
+ * @fileoverview The dated facts a work record carries beside its publication date, tabled once at
+ * their shared seam: the projection the work tools return and the Markdown line they render. Each
+ * case reads one deposit through both, so a shape the line renders differently from the structured
+ * value fails here rather than on one tool alone.
  * @module tests/tools/work-dates.test
  */
 
 import { describe, expect, it } from 'vitest';
 import {
   approvedLine,
+  createdInList,
+  createdLine,
+  depositedLine,
   eventLine,
   projectApproved,
+  projectCreated,
+  projectDeposited,
   projectEvent,
 } from '@/mcp-server/tools/work-dates.js';
 
@@ -166,5 +171,44 @@ describe('approved', () => {
     ['no date-parts at all', {}],
   ])('omits the field and the line for %s', (_, deposited) => {
     expect(approvedOf(deposited)).toEqual({ structured: undefined, line: undefined });
+  });
+});
+
+/** Both times are Crossref's own `date-time`, relayed as given and never rebuilt from its parts. */
+describe('created and deposited', () => {
+  const CREATED = {
+    'date-parts': [[2020, 9, 17]],
+    'date-time': '2020-09-17T16:48:17Z',
+    timestamp: 1600361297000,
+  };
+  const DEPOSITED = {
+    'date-parts': [[2024, 8, 13]],
+    'date-time': '2024-08-13T22:15:12Z',
+    timestamp: 1723587312000,
+  };
+
+  it('projects and renders each time', () => {
+    const created = projectCreated({ created: CREATED } as Parameters<typeof projectCreated>[0]);
+    const deposited = projectDeposited({ deposited: DEPOSITED } as Parameters<
+      typeof projectDeposited
+    >[0]);
+    expect(created).toEqual({ created: '2020-09-17T16:48:17Z' });
+    expect(deposited).toEqual({ deposited: '2024-08-13T22:15:12Z' });
+    expect(createdLine(created)).toBe('**Registered:** 2020-09-17T16:48:17Z');
+    expect(createdInList(created)).toBe(' | Registered: 2020-09-17T16:48:17Z');
+    expect(depositedLine(deposited)).toBe('**Deposited:** 2024-08-13T22:15:12Z');
+  });
+
+  it.each([
+    ['a record without them', undefined],
+    ['a date carrying parts and no timestamp text', { 'date-parts': [[2020, 9, 17]] }],
+    ['a blank timestamp', { 'date-time': '' }],
+  ])('omits the field and the line for %s', (_, date) => {
+    const raw = { created: date, deposited: date } as Parameters<typeof projectCreated>[0] &
+      Parameters<typeof projectDeposited>[0];
+    expect({ ...projectCreated(raw), ...projectDeposited(raw) }).toEqual({});
+    expect(createdLine({})).toBeUndefined();
+    expect(createdInList({})).toBe('');
+    expect(depositedLine({})).toBeUndefined();
   });
 });

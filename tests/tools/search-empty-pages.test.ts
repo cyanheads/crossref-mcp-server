@@ -181,6 +181,72 @@ describe('crossref_search_works empty pages', () => {
   });
 });
 
+/**
+ * A title filter that misses by a letter's case looks like a journal with no works. The rule for
+ * which filters count, repeated keys included, is tabled in `works-filter.test.ts`.
+ */
+describe('crossref_search_works pages emptied by a title filter', () => {
+  const NO_MATCH =
+    'No results matched the query. Try broadening the search terms or removing filters.';
+  const CONTAINER =
+    'The container-title filter matches only a whole title exactly as Crossref stores it, letter case included; filter on issn, or pass queryContainerTitle, for a looser match.';
+
+  it.each([
+    ['an offset page', {}],
+    ['a cursor walk', { cursor: '*' }],
+    ['a rows: 0 page', { rows: 0 }],
+  ])('says how exactly container-title matches on %s nothing matched', async (_label, page) => {
+    http.route({ match: WORKS, respond: () => workList([], 0) });
+
+    const result = await runToolContract(searchWorksTool, {
+      filter: { 'container-title': 'science' },
+      ...page,
+    });
+
+    expect(expectLeadingNotice(result)).toBe(`${NO_MATCH} ${CONTAINER}`);
+  });
+
+  it('says it beside a clamp, after the causes already named', async () => {
+    http.route({ match: WORKS, respond: () => workList([], 0) });
+
+    const result = await runToolContract(searchWorksTool, {
+      filter: { 'container-title': 'science' },
+      rows: 501,
+    });
+
+    expect(expectLeadingNotice(result)).toBe(
+      `rows 501 is above the per-call cap of 500, so 500 was applied. ${NO_MATCH} ${CONTAINER}`,
+    );
+  });
+
+  it.each([
+    ['a filter with no title in it', { filter: { type: 'book' } }, 0, NO_MATCH],
+    ['a blank title filter', { query: 'q', filter: { 'container-title': ' ' } }, 0, NO_MATCH],
+    [
+      'an offset past the end of a title that did match',
+      { filter: { 'container-title': 'Science' }, offset: 5 },
+      1,
+      'Offset 5 is past the end of this result list — 1 record matched. Request an offset below 1.',
+    ],
+  ])('says nothing of titles for %s', async (_label, input, total, notice) => {
+    http.route({ match: WORKS, respond: () => workList([], total) });
+
+    const result = await runToolContract(searchWorksTool, input as never);
+
+    expect(expectLeadingNotice(result)).toBe(notice);
+  });
+
+  it('says nothing on a page a title filter did fill', async () => {
+    http.route({ match: WORKS, respond: () => workList([WORK], 1) });
+
+    const result = await runToolContract(searchWorksTool, {
+      filter: { 'container-title': 'Science' },
+    });
+
+    expect((result.structuredContent as { notice?: string }).notice).toBeUndefined();
+  });
+});
+
 /** A `/works` list with no items and the facets block `facet=` adds, `value-count` included. */
 function facetPage(
   total: number,

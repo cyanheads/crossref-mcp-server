@@ -2,23 +2,29 @@
  * @fileoverview Page-size inputs above their per-call cap are clamped by default, not rejected.
  * Every capped page already carries a continuation, so an oversized value has one reading: the
  * largest page allowed. Under `CROSSREF_CLAMP_LIMITS=true` (default) no `.max()` is attached to
- * the six page-size schemas, and each handler clamps once at its head — logging the clamp and
+ * the page-size schemas, and each handler clamps once at its head — logging the clamp and
  * incrementing a bounded OTel counter — so every guard, request, slice, and continuation below it
  * reads the value the page is actually built from. Setting `CROSSREF_CLAMP_LIMITS=false` restores
  * schema-level `.max()` rejection at each input's cap.
  *
  * Each input has its own cap: Crossref's page maximum (1000 rows, or the whole deposited list),
- * lowered only where the heaviest page measured at that size runs past about a megabyte on one
- * caller surface, to the largest round size whose heaviest page stays near one. The measure is per
- * surface — `structuredContent` and `content[]` text each, never summed — because a client reads
- * one or the other; `structuredContent` is the heavier on every page measured. crossref_search_works
- * `rows` has three tiers, keyed on the names `fields` selects: the lowest cap when it selects
- * `funder`, `license`, or `link`, whatever else it selects; otherwise a cap when it selects
- * `abstract` or `author` (or is omitted, which selects both and none of the first three); and
- * `ROWS_CEILING` otherwise, since every other selection's heaviest 1000-row page stays under a
- * megabyte. The other lists — funders, a journal title query (whose 1000 journals with their
- * coverage measure ~1.05 MB of `structuredContent`), and a funder's or a journal's works — are
- * capped at `ROWS_CEILING`.
+ * lowered where a page of that size runs well past a megabyte on one caller surface. The measure
+ * is per surface — `structuredContent` and `content[]` text each, never summed — because a client
+ * reads one or the other; `structuredContent` is the heavier on every page measured. A list with
+ * no upstream page maximum is sized on the heaviest record found, a page of works on ordinary
+ * ones, since a cap set by the heaviest page cuts every light one too.
+ *
+ * crossref_search_works `rows` has two tiers, keyed on the names `fields` selects: the lower cap
+ * when it selects one of `FREE_TEXT_FIELDS` in `search-works-fields.ts` (or is omitted, which
+ * selects `abstract`), whatever else it selects, and `ROWS_CEILING` for every other selection. At
+ * 1000 rows every name of the higher tier together measures ~1.2 MB of `structuredContent` on
+ * journal articles of 2025, and ~2.1 MB on NIH-funded ones, the heaviest population measured. The
+ * other lists — funders, a journal title query (whose 1000 journals with their coverage measure
+ * ~1.05 MB), and a funder's or a journal's works — are capped at `ROWS_CEILING`.
+ *
+ * A cap bounds what this server returns, not what Crossref will assemble: a page under either
+ * `rows` cap whose works carry very long author lists can still pass Crossref's own limit, which
+ * it refuses with a 500 (`page_too_large`).
  * @module mcp-server/tools/page-size
  */
 
@@ -26,27 +32,22 @@ import { z } from '@cyanheads/mcp-ts-core';
 import { parseEnvConfig } from '@cyanheads/mcp-ts-core/config';
 import { ATTR_MCP_TOOL_NAME, createCounter } from '@cyanheads/mcp-ts-core/utils';
 
-/** Crossref's own `rows` maximum and the per-call cap on light search lists. */
+/** Crossref's own `rows` maximum, and the per-call cap on every list not capped lower. */
 export const ROWS_CEILING = 1000;
 
 /**
- * Cap on crossref_search_works `rows` when `fields` selects `abstract` or `author` and none of
- * `funder`, `license`, and `link`, or is omitted: 500 abstract-bearing journal articles with
- * default fields measure ~1.07 MB of `structuredContent`. The cap bounds what this server
- * returns, not what Crossref will assemble: a page under it whose works carry long author lists
- * can still pass Crossref's own limit, which it refuses with a 500 (`page_too_large`).
+ * Cap on crossref_search_works `rows` when `fields` selects `abstract` or `assertion`, or is
+ * omitted: free text of any length, with no per-work limit. 1000 journal articles of 2025 under
+ * the default names measure ~1.58 MB of `structuredContent`, ~0.69 MB without `abstract`.
  */
 export const SEARCH_WORKS_ROWS_CAP = 500;
 /**
- * Cap on crossref_search_works `rows` when `fields` selects `funder`, `license`, or `link`: with
- * each work's funders cut at 25, 200 large-collaboration physics papers with every field measure
- * ~0.88 MB of `structuredContent`, and the same works pass 1 MB near 225. As under
- * `SEARCH_WORKS_ROWS_CAP`, a page under this cap can still pass Crossref's own limit when `fields`
- * selects `author` (`page_too_large`).
+ * Cap on crossref_search_works `authorLimit`, per work, on the author list and the editor list
+ * alike: six whole consortium author lists pass 0.6 MB, and the longest editor list found has 10.
  */
-export const SEARCH_WORKS_OPT_IN_ROWS_CAP = 200;
-/** Cap on crossref_search_works `authorLimit`, per work: six whole consortium lists pass 0.6 MB. */
 export const SEARCH_WORKS_AUTHOR_LIMIT_CAP = 500;
+/** Cap on crossref_search_works `funderLimit`, per work: above the longest list found, 381. */
+export const SEARCH_WORKS_FUNDER_LIMIT_CAP = 500;
 /** Cap on crossref_get_work `limit`: the longest author list sampled (5,156) is ~0.3 MB whole. */
 export const GET_WORK_LIMIT_CAP = 10_000;
 /**
@@ -61,10 +62,11 @@ export type ClampToolName =
   | 'crossref_search_journals'
   | 'crossref_search_funders'
   | 'crossref_get_work'
-  | 'crossref_get_references';
+  | 'crossref_get_references'
+  | 'crossref_format_citations';
 
 /** Closed union of page-size parameter names — bounds OTel metric cardinality. */
-export type ClampParamName = 'rows' | 'authorLimit' | 'limit';
+export type ClampParamName = 'rows' | 'authorLimit' | 'funderLimit' | 'limit' | 'dois';
 
 /** Minimal logger surface used to record each page-size clamp. */
 export interface ClampLogger {

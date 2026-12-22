@@ -15,13 +15,25 @@
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { isBlank, nonBlank } from '@/mcp-server/tools/blank-input.js';
-import { cursorNotice } from '@/mcp-server/tools/cursor-notice.js';
 import { mdText, mdTextInHeading } from '@/mcp-server/tools/markdown-text.js';
 import {
   CoverageEntrySchema,
   coverageLines,
   normalizeCoverage,
 } from '@/mcp-server/tools/metadata-coverage.js';
+import {
+  ambiguousMatch,
+  nameSearchNotices,
+  noMatchNotice,
+  renderNotice,
+} from '@/mcp-server/tools/name-search-notice.js';
+import {
+  CLAMP_CAVEAT,
+  listWindowNotice,
+  pastEndNotice,
+  unfilteredNotice,
+  unusedInputNotices,
+} from '@/mcp-server/tools/name-search-page.js';
 import {
   type ClampedPageSize,
   clampPageSize,
@@ -31,22 +43,28 @@ import {
   ROWS_CEILING,
 } from '@/mcp-server/tools/page-size.js';
 import {
-  getCrossrefService,
-  type JournalsSearchOptions,
-  type ListSearchResult,
+  projectWorksListRow,
+  readWorksPage,
+  WorksListRowSchema,
+  worksListLines,
+} from '@/mcp-server/tools/works-list.js';
+import { getCrossrefService } from '@/services/crossref/crossref-service.js';
+import { normalizeText } from '@/services/crossref/markup-text.js';
+import { canNameRecord } from '@/services/crossref/name-query.js';
+import type { JournalsSearchOptions, ListSearchResult } from '@/services/crossref/name-search.js';
+import {
   NAME_SEARCH_OFFSET_CAP,
   nextPageOffset,
-  readableIssns,
   WORKS_OFFSET_CAP,
-} from '@/services/crossref/crossref-service.js';
-import { formatDateParts, resolveWorkSummaryDate } from '@/services/crossref/date-parts.js';
-import { normalizeMarkupText, normalizeText } from '@/services/crossref/markup-text.js';
+} from '@/services/crossref/paging.js';
 import type { RawCrossrefJournal } from '@/services/crossref/types.js';
 import {
   INVALID_CURSOR,
   INVALID_PARAMETER,
+  REQUEST_TOO_LONG,
   UPSTREAM_ERROR_CONTRACT,
 } from '@/services/crossref/upstream-errors.js';
+import { readableIssns } from '@/services/crossref/works-query.js';
 
 const JournalSchema = z
   .object({
@@ -75,10 +93,6 @@ const JournalSchema = z
       .optional()
       .describe('Each ISSN with its form — print or electronic'),
     publisher: z.string().optional().describe('Publisher name'),
-    subjects: z
-      .array(z.object({ name: z.string().describe('Subject area name') }).describe('Subject'))
-      .optional()
-      .describe('Subject classifications'),
     totalDois: z.number().optional().describe('Total registered DOIs in this journal'),
     currentDois: z
       .number()
@@ -107,61 +121,21 @@ const JournalSchema = z
   })
   .describe('Journal record');
 
-/**
- * The one ISSN an ambiguity candidate is named by. One is enough: the works list of the record
- * a re-run with it resolves covers every ISSN that record lists.
- */
-function journalIssn(j: RawCrossrefJournal): string | undefined {
-  return j['ISSN-L'] ?? j.ISSN?.[0];
-}
-
-/**
- * Notice text for an empty works page that a `works_offset` ran off the end of, or undefined when
- * the offset did not cause the empty page. The journal record still renders on such a page, so
- * without this an overshoot reads as a journal with no works; `worksTotal` alone does not say
- * the offset was the problem.
- */
-function worksOffsetOvershoot(offset: number, returned: number, total: number): string | undefined {
-  if (returned > 0 || offset === 0 || offset < total) return;
-  const registered =
-    total === 0
-      ? 'it has no works registered in Crossref'
-      : `${total} ${total === 1 ? 'work is' : 'works are'} registered to it. Request a works_offset below ${total}`;
-  return `works_offset ${offset} is past the end of this journal's works list — ${registered}.`;
-}
-
-const WorkSummarySchema = z
-  .object({
-    doi: z.string().describe('Work DOI'),
-    title: z.string().optional().describe('Work title'),
-    type: z.string().optional().describe('Work type'),
-    published: z
-      .object({
-        year: z.number().optional().describe('Year'),
-        month: z.number().optional().describe('Month'),
-      })
-      .optional()
-      .describe(
-        'Publication date — the first of published, published-print, and published-online that names one. A component Crossref records as unknown is omitted, and so is every component below it.',
-      ),
-    isReferencedByCount: z.number().optional().describe('Incoming citation count'),
-  })
-  .describe('Work summary');
-
 export const searchJournalsTool = tool('crossref_search_journals', {
   title: 'Search Journals',
   description:
-    'Finds Crossref journal records by ISSN or title query. Provide issn for an exact single-journal lookup, or query for title-based search returning up to rows results. Title-query results page with offset — the nextOffset enrichment carries the value for the following page, up to offset + rows = 100000. Set include_works to true to also return a page of the matched journal\'s most recent works — the works deposited under any of its ISSNs, whichever one you passed; that list pages two ways, in two orders. works_offset is the simple one: newest published first, capped ten times lower at works_offset + rows = 10000. works_cursor has no ceiling and reaches the whole works list, newest registered first — ordered by the date each DOI was registered with Crossref, since Crossref does not walk a publication-date sort by cursor: pass works_cursor="*" on the first call, then chain the nextWorksCursor token from each response. The two cannot be combined, and a cursor walk always starts at the most recently registered work — it cannot resume from an offset. Returns journal metadata: title, publisher, ISSNs with their print or electronic form, subject areas, DOI counts (total, current, backfile), and per-category metadata deposit coverage — how completely the journal deposits abstracts, references, ORCIDs, funders, licenses, and similar metadata. An issn lookup also returns DOI counts by issued year.',
+    'Finds Crossref journal records by ISSN or title query. Provide issn for an exact single-journal lookup, or query for title-based search returning up to rows results. Title-query results page with offset — the nextOffset enrichment carries the value for the following page, up to offset + rows = 100000. Set include_works to true to also return a page of the matched journal\'s most recent works — the works deposited under any of its ISSNs, whichever one you passed; that list pages two ways, in two orders. works_offset is the simple one: newest published first, capped ten times lower at works_offset + rows = 10000, and its pages can repeat or skip works that share a publication date. works_cursor has no ceiling and reaches the whole works list without repeats, newest registered first — ordered by the date each DOI was registered with Crossref: pass works_cursor="*" on the first call, then chain the nextWorksCursor token from each response. The two cannot be combined, and a cursor walk always starts at the most recently registered work — it cannot resume from an offset. Returns journal metadata: title, publisher, ISSNs with their print or electronic form, DOI counts (total, current, backfile), and per-category metadata deposit coverage — how completely the journal deposits abstracts, references, ORCIDs, funders, licenses, and similar metadata. An issn lookup also returns DOI counts by issued year.',
   annotations: { readOnlyHint: true, openWorldHint: true },
 
   errors: [
     ...UPSTREAM_ERROR_CONTRACT,
     INVALID_CURSOR,
     INVALID_PARAMETER,
+    REQUEST_TOO_LONG,
     {
       reason: 'issn_not_found',
       code: JsonRpcErrorCode.NotFound,
-      when: 'ISSN lookup returned 404 — ISSN is not registered in Crossref.',
+      when: 'No journal in Crossref is registered under the ISSN.',
       recovery:
         'Verify the ISSN format (xxxx-xxxx) and check that the journal is registered in Crossref, or use a title query instead.',
     },
@@ -200,21 +174,21 @@ export const searchJournalsTool = tool('crossref_search_journals', {
       .string()
       .optional()
       .describe(
-        'Journal title search query, e.g. "Nature" or "Journal of Machine Learning Research"',
+        'Journal title search query, e.g. "Nature" or "Journal of Machine Learning Research". Each word matches the beginnings of title words, so "Cell" also finds "Cellulose", but an abbreviation may find nothing: write "Journal", not "J". Accents must match the registered title. A query that matches nothing as typed is tried again respelled (apostrophes, symbols such as "&", dotted initials), and notice names the spelling that matched. Must hold a letter or digit. Ignored when issn is set.',
       ),
     issn: z
       .union([
         z.literal(''),
         z
           .string()
-          .regex(/^\d{4}-?\d{3}[\dX]$/i, {
+          .regex(/^\d{4}-?\d{3}[\dXx]$/, {
             message: 'ISSN must be 8 digits in the format xxxx-xxxx or xxxxxxxx, e.g. "1234-5678".',
           })
           .describe('ISSN, e.g. "1234-5678"'),
       ])
       .optional()
       .describe(
-        'ISSN for exact single-journal lookup (print or electronic, with or without hyphen). Example: "1234-5678".',
+        'ISSN for exact single-journal lookup (print or electronic, with or without hyphen). Example: "1234-5678". Takes precedence over query.',
       ),
     include_works: z
       .boolean()
@@ -225,7 +199,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
     rows: pageSizeSchema(1, ROWS_CEILING, 10).describe(
       isClampLimitsEnabled()
         ? `Maximum number of journals to return for a title query, or of works when include_works is true (1–${ROWS_CEILING} per call, default 10; a larger value returns ${ROWS_CEILING} and says so in notice); an issn lookup without include_works returns its one journal and ignores rows. nextOffset and nextWorksOffset continue after the records returned.`
-        : `Maximum number of journals to return for a title query, or of works when include_works is true (1–${ROWS_CEILING}, default 10); an issn lookup returns its one journal. nextOffset and nextWorksOffset continue after the records returned.`,
+        : `Maximum number of journals to return for a title query, or of works when include_works is true (1–${ROWS_CEILING}, default 10); an issn lookup without include_works returns its one journal and ignores rows. nextOffset and nextWorksOffset continue after the records returned.`,
     ),
     offset: z
       .number()
@@ -241,20 +215,20 @@ export const searchJournalsTool = tool('crossref_search_journals', {
       .min(0)
       .default(0)
       .describe(
-        'Zero-based offset into the journal works list when include_works is true. Pass the nextWorksOffset value from the previous response to continue. Capped at works_offset + rows = 10000: a page that would pass it returns the works that fit and says so in notice, and a works_offset at or past it is refused; use works_cursor to read the whole list. Cannot be combined with works_cursor.',
+        'Zero-based offset into the journal works list. Pass the nextWorksOffset value from the previous response to continue. Offset pages can repeat or skip works that share a publication date; use works_cursor to read the whole list. Capped at works_offset + rows = 10000: a page that would pass it returns the works that fit and says so in notice, and a works_offset at or past it is refused. Cannot be combined with works_cursor. Not used without include_works.',
       ),
     works_cursor: z
       .string()
       .optional()
       .describe(
-        'Cursor token for deep paging of the journal works list when include_works is true. Pass "*" to start the walk at the most recently registered work, then pass the nextWorksCursor value from each response. A walk runs by the date each DOI was registered with Crossref, newest first, not by publication date — Crossref does not walk a publication-date sort by cursor. Has no offset ceiling and cannot be combined with works_offset.',
+        'Cursor token for reading the whole journal works list, without repeats and with no offset ceiling. Pass "*" to start the walk at the most recently registered work, then pass the nextWorksCursor value from each response. A walk runs by the date each DOI was registered with Crossref, newest first, not by publication date; created on each row is that date, so it shows how far back a walk has reached. Cannot be combined with works_offset. Not used without include_works.',
       ),
   }),
 
   output: z.object({
     journals: z.array(JournalSchema).describe('Matching journal records'),
     recentWorks: z
-      .array(WorkSummarySchema)
+      .array(WorksListRowSchema)
       .optional()
       .describe(
         'Page of works from the matched journal, newest first — by publication date on an offset page, by Crossref registration date on a works_cursor page. Requires include_works, and absent even then when the matched journal has no well-formed registered ISSN — the works list is addressable by ISSN alone, and the notice enrichment says so.',
@@ -280,7 +254,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
       .number()
       .optional()
       .describe(
-        'Value to pass as works_offset on the next call for the following page of works. Absent when this page ends the works list, reaches the 10000-record offset ceiling, or was requested with works_cursor.',
+        'Value to pass as works_offset on the next call for the following page of works, which can repeat or skip works that share a publication date. Absent when this page ends the works list, reaches the 10000-record offset ceiling, or was requested with works_cursor.',
       ),
     nextWorksCursor: z
       .string()
@@ -292,11 +266,11 @@ export const searchJournalsTool = tool('crossref_search_journals', {
       .string()
       .optional()
       .describe(
-        isClampLimitsEnabled()
-          ? `Guidance on a page that needs a caveat: a query nothing matched, an offset or works_offset past the end of a list that did match, a rows value above the ${ROWS_CEILING} per-call cap (naming the rows requested and applied), a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), an include_works request that was skipped because the matched journal has no well-formed registered ISSN to address its works list by, or a query or issn supplied blank with nothing else to search by, so the page lists every journal unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.`
-          : 'Guidance on a page that needs a caveat: a query nothing matched, an offset or works_offset past the end of a list that did match, a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), an include_works request that was skipped because the matched journal has no well-formed registered ISSN to address its works list by, or a query or issn supplied blank with nothing else to search by, so the page lists every journal unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.',
+        `Guidance on a page that needs a caveat: an input that was not used (works_offset or works_cursor without include_works, query beside issn), a query that matched only once respelled (naming the spelling searched), a title search whose exact title is not on this first page (naming the ISSN and position of each match that has it, or that none does), a query nothing matched, an offset or works_offset past the end of a list that did match,${CLAMP_CAVEAT} a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), a later works_offset page, since offset pages can repeat or skip works (naming the route that does not), an include_works request that was skipped because the matched journal has no well-formed registered ISSN to address its works list by, or a query or issn supplied blank with nothing else to search by, so the page lists every journal unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.`,
       ),
   },
+
+  enrichmentTrailer: { notice: { render: renderNotice } },
 
   async handler(input, ctx) {
     /**
@@ -309,6 +283,43 @@ export const searchJournalsTool = tool('crossref_search_journals', {
     const issn = nonBlank(input.issn);
     const onlyBlankTerms =
       query === undefined && issn === undefined && (isBlank(input.query) || isBlank(input.issn));
+    // Beside an issn the query is not sent, so there is nothing to refuse.
+    if (issn === undefined && query !== undefined && !canNameRecord(query)) {
+      throw ctx.fail(
+        'invalid_parameter',
+        `query "${query}" has no letter or digit, so it names no journal.`,
+        {
+          rejected: [{ type: 'query-not-valid', value: query }],
+          recovery: {
+            hint: 'Pass part of the journal title as query, or an issn to look one journal up.',
+          },
+        },
+      );
+    }
+    /**
+     * A blank string is not a cursor. Form-based clients send `""` for an optional field the
+     * user never filled in, and taking that as a cursor picks the cursor path with nothing to
+     * send upstream: the request carries neither selector, Crossref answers page one with no
+     * `next-cursor`, and the response then withholds every continuation field — which this
+     * tool documents as meaning the list is exhausted. Normalized to absent so a blank falls
+     * back to offset paging instead of truncating the list to its first page.
+     */
+    const worksCursor = input.works_cursor?.trim() || undefined;
+    /**
+     * `notice` is last-wins, and a page can need more than one caveat at once — an unfiltered
+     * listing that also stops at the offset ceiling. Collected and emitted as a single string
+     * so neither silently overwrites the other.
+     */
+    const notices = unusedInputNotices('journal', {
+      query,
+      id: issn,
+      includeWorks: input.include_works,
+      worksOffset: input.works_offset,
+      worksCursor,
+    });
+    const flushNotices = () => {
+      if (notices.length > 0) ctx.enrich.notice(notices.join(' '));
+    };
     /**
      * Both ceilings are on offset + rows, so an offset below one still reaches the records up to
      * it with a smaller page — the one reading such a request has, applied rather than refused.
@@ -324,15 +335,6 @@ export const searchJournalsTool = tool('crossref_search_journals', {
         { offset: input.offset, cap: NAME_SEARCH_OFFSET_CAP },
       );
     }
-    /**
-     * A blank string is not a cursor. Form-based clients send `""` for an optional field the
-     * user never filled in, and taking that as a cursor picks the cursor path with nothing to
-     * send upstream: the request carries neither selector, Crossref answers page one with no
-     * `next-cursor`, and the response then withholds every continuation field — which this
-     * tool documents as meaning the list is exhausted. Normalized to absent so a blank falls
-     * back to offset paging instead of truncating the list to its first page.
-     */
-    const worksCursor = input.works_cursor?.trim() || undefined;
     /**
      * The guard keys on whether an offset would actually be spent, not on whether the field
      * arrived: `works_offset` carries a schema default of 0, so an omitted field and an
@@ -384,9 +386,12 @@ export const searchJournalsTool = tool('crossref_search_journals', {
           rowsClamp,
         )
       : { rows: rowsClamp.value };
+    // A page its window cut names the clamp in that sentence.
+    const clampNotice = listWindow.cut ? undefined : rowsClamp.notice;
 
     ctx.log.info('Searching journals', { query, issn, offset: input.offset });
     const svc = getCrossrefService();
+    const scope = { deadline: svc.openCall() };
 
     const journalOpts: JournalsSearchOptions = {
       rows: listWindow.rows,
@@ -397,7 +402,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
 
     let journalsResult: ListSearchResult<RawCrossrefJournal>;
     try {
-      journalsResult = await svc.searchJournals(journalOpts, ctx);
+      journalsResult = await svc.searchJournals(journalOpts, ctx, scope);
     } catch (err) {
       if (issn && err instanceof McpError && err.code === -32001) {
         throw ctx.fail('issn_not_found', `No journal found for ISSN: ${issn}`, { issn });
@@ -433,9 +438,6 @@ export const searchJournalsTool = tool('crossref_search_journals', {
           })),
         }),
         ...(j.publisher !== undefined && { publisher: normalizeText(j.publisher) }),
-        ...(j.subjects?.length && {
-          subjects: j.subjects.map((s) => ({ name: normalizeText(s.name) })),
-        }),
         ...(j.counts?.['total-dois'] !== undefined && { totalDois: j.counts['total-dois'] }),
         ...(j.counts?.['current-dois'] !== undefined && { currentDois: j.counts['current-dois'] }),
         ...(j.counts?.['backfile-dois'] !== undefined && {
@@ -456,50 +458,21 @@ export const searchJournalsTool = tool('crossref_search_journals', {
       ...(listContinuation.kind === 'next' && { nextOffset: listContinuation.offset }),
     };
 
-    /**
-     * `notice` is last-wins, and a page can need more than one caveat at once — an unfiltered
-     * listing that also stops at the offset ceiling. Collected and emitted as a single string
-     * so neither silently overwrites the other.
-     */
-    const notices: string[] = [];
-    const flushNotices = () => {
-      if (notices.length > 0) ctx.enrich.notice(notices.join(' '));
-    };
-    if (onlyBlankTerms) {
-      notices.push(
-        `Every search term supplied was blank, so none was sent — this page is an unfiltered listing of every journal in Crossref (${journalsTotal} records), not a match. Supply a non-blank query or issn to search.`,
-      );
-    }
-    /**
-     * A missing nextOffset at the ceiling would be indistinguishable from the end of the list,
-     * so a page that reaches it says so — in the cut sentence when the window cut this page,
-     * otherwise on its own.
-     */
-    let clampDisclosed = false;
-    const listRoute = `Narrow the query to bring the rest into reach.`;
-    if (listWindow.cut) {
-      if (rowsClamp.notice) clampDisclosed = true;
-      notices.push(
-        listContinuation.kind === 'ceiling'
-          ? `${listWindow.cut} — the last journal page reachable by offset, and ${journalsTotal} journals matched. ${listRoute}`
-          : `${listWindow.cut}.`,
-      );
-    } else if (listContinuation.kind === 'ceiling') {
-      notices.push(
-        `This is the last journal page reachable by offset — Crossref caps offset + rows at ${NAME_SEARCH_OFFSET_CAP} on journal search and ${journalsTotal} journals matched. ${listRoute}`,
-      );
-    }
+    notices.push(...nameSearchNotices('journal', query, journalsResult));
+    if (onlyBlankTerms) notices.push(unfilteredNotice('journal', journalsTotal));
+    const windowNotice = listWindowNotice('journal', listWindow, listContinuation, journalsTotal);
+    if (windowNotice) notices.push(windowNotice);
 
     if (!input.include_works || journals.length === 0) {
       ctx.enrich(listEnrichment);
-      if (rowsClamp.notice && !clampDisclosed) notices.push(rowsClamp.notice);
+      if (clampNotice) notices.push(clampNotice);
       // An empty page has two causes a caller reading only content[] cannot otherwise tell
       // apart: nothing matched, or the offset ran off the end of a list that did match.
       if (journals.length === 0) {
         notices.push(
           journalsTotal > 0
-            ? `Offset ${input.offset} is past the end of this result list — ${journalsTotal} ${journalsTotal === 1 ? 'journal' : 'journals'} matched. Request an offset below ${journalsTotal}.`
-            : 'No journals matched the query. Try a shorter title or check the ISSN format (xxxx-xxxx).',
+            ? pastEndNotice('journal', input.offset, journalsTotal)
+            : noMatchNotice('journal', journalsResult),
         );
       }
       flushNotices();
@@ -510,30 +483,9 @@ export const searchJournalsTool = tool('crossref_search_journals', {
     // Require an unambiguous ISSN to avoid silently fetching works from the wrong journal.
     // The test is the upstream match count, not this page's length: a page holding one of many
     // matches (rows=1, or the tail of a list) identifies no journal the caller chose.
-    // Each candidate's ISSN is named in both the message and the error data, so a client
-    // reading only content[] has the identifier it needs to re-run without a probe call.
     if (!issn && journalsTotal > 1) {
-      const candidates = rawJournals.map((j, i) => {
-        const issn = journalIssn(j);
-        return {
-          title: journals[i]?.title ?? '(untitled)',
-          ...(issn !== undefined && { issn }),
-        };
-      });
-      const listed = candidates
-        .map((c) => `"${c.title}" (${c.issn ?? 'no ISSN registered'})`)
-        .join(', ');
-      // The candidate list is one page of the matches; saying "matched N" with N as the page
-      // length would understate the choice and hide that the wanted journal may not be listed.
-      const partial = candidates.length < journalsTotal;
-      throw ctx.fail(
-        'ambiguous_journal',
-        `include_works requires an unambiguous journal. The query matched ${journalsTotal} journals` +
-          `${partial ? `; this page lists ${candidates.length}` : ''}: ${listed}. ` +
-          `Re-run with issn set to one of those ISSNs` +
-          `${partial ? ', or narrow the query if the journal you want is not among them,' : ''} to fetch its works.`,
-        { candidates, matchedTotal: journalsTotal },
-      );
+      const { message, data } = ambiguousMatch('journal', query, journalsResult);
+      throw ctx.fail('ambiguous_journal', message, data);
     }
 
     /**
@@ -545,7 +497,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
     const worksIssns = readableIssns(rawJournals[0]?.ISSN ?? []);
     if (worksIssns.length === 0) {
       ctx.enrich(listEnrichment);
-      if (rowsClamp.notice && !clampDisclosed) notices.push(rowsClamp.notice);
+      if (clampNotice) notices.push(clampNotice);
       // The works list is addressed by ISSN and nothing else, so a journal with none
       // registered has no works list to request. Saying so is what separates "the lookup
       // never ran" from "this journal has no works" — an omitted recentWorks reads as the
@@ -564,79 +516,26 @@ export const searchJournalsTool = tool('crossref_search_journals', {
         ? { rows: worksWindow.rows, cursor: worksCursor }
         : { rows: worksWindow.rows, offset: input.works_offset },
       ctx,
+      scope,
     );
-    const recentWorks = worksResult.items.map((raw) => {
-      const published = resolveWorkSummaryDate(raw);
-      return {
-        doi: raw.DOI,
-        ...(raw.title?.[0] !== undefined && { title: normalizeMarkupText(raw.title[0]) }),
-        ...(raw.type != null && { type: raw.type }),
-        ...(published !== undefined && {
-          published: { year: published.year, month: published.month },
-        }),
-        ...(raw['is-referenced-by-count'] !== undefined && {
-          isReferencedByCount: raw['is-referenced-by-count'],
-        }),
-      };
+    const page = readWorksPage(
+      'journal',
+      worksResult,
+      { cursor: worksCursor, offset: input.works_offset, window: worksWindow },
+      clampNotice,
+    );
+    ctx.enrich({
+      ...listEnrichment,
+      worksTotal: worksResult.totalResults,
+      ...page.continuation,
     });
-
-    if (worksCursor !== undefined) {
-      const restart = cursorNotice(worksCursor);
-      if (restart) notices.push(restart);
-      if (rowsClamp.notice && !clampDisclosed) notices.push(rowsClamp.notice);
-      // A cursor walk has no offset ceiling and no offset position, so neither
-      // nextWorksOffset nor the ceiling notice applies. Any token an empty page carries is
-      // withheld — Crossref's last partial page still carries one, and a token has come back
-      // on the empty page past it before — so "no continuation field means the list is
-      // exhausted" holds on the cursor path whatever upstream sends there.
-      ctx.enrich({
-        ...listEnrichment,
-        worksTotal: worksResult.totalResults,
-        ...(recentWorks.length > 0 &&
-          worksResult.nextCursor !== undefined && { nextWorksCursor: worksResult.nextCursor }),
-      });
-    } else {
-      const worksContinuation = nextPageOffset({
-        offset: input.works_offset,
-        returned: recentWorks.length,
-        total: worksResult.totalResults,
-        cap: WORKS_OFFSET_CAP,
-      });
-
-      ctx.enrich({
-        ...listEnrichment,
-        worksTotal: worksResult.totalResults,
-        ...(worksContinuation.kind === 'next' && { nextWorksOffset: worksContinuation.offset }),
-      });
-      const worksRoute = `Re-run with works_cursor="*" and chain nextWorksCursor to read the whole list; the walk restarts at the most recently registered work and runs by registration date, not publication date.`;
-      if (worksWindow.cut) {
-        if (rowsClamp.notice) clampDisclosed = true;
-        notices.push(
-          worksContinuation.kind === 'ceiling'
-            ? `${worksWindow.cut} — the last works page reachable by works_offset, and ${worksResult.totalResults} works exist. ${worksRoute}`
-            : `${worksWindow.cut}.`,
-        );
-      } else if (rowsClamp.notice && !clampDisclosed) {
-        notices.push(rowsClamp.notice);
-      }
-      const overshoot = worksOffsetOvershoot(
-        input.works_offset,
-        recentWorks.length,
-        worksResult.totalResults,
-      );
-      if (overshoot) {
-        notices.push(overshoot);
-      } else if (!worksWindow.cut && worksContinuation.kind === 'ceiling') {
-        notices.push(
-          `This is the last works page reachable by works_offset — Crossref caps works_offset + rows at ${WORKS_OFFSET_CAP} on a journal works list and ${worksResult.totalResults} works exist. ${worksRoute}`,
-        );
-      }
-    }
+    notices.push(...page.notices);
+    if (page.offsetWalkNotice) notices.push(page.offsetWalkNotice);
     flushNotices();
 
     return {
       journals,
-      recentWorks,
+      recentWorks: worksResult.items.map(projectWorksListRow),
     };
   },
 
@@ -659,8 +558,6 @@ export const searchJournalsTool = tool('crossref_search_journals', {
         const typed = j.issnTypes.map((t) => (t.type ? `${t.value} (${mdText(t.type)})` : t.value));
         lines.push(`**ISSN types:** ${typed.join(', ')}`);
       }
-      if (j.subjects?.length)
-        lines.push(`**Subjects:** ${j.subjects.map((s) => mdText(s.name)).join(', ')}`);
       if (j.totalDois !== undefined) lines.push(`**Total DOIs:** ${j.totalDois}`);
       if (j.currentDois !== undefined) lines.push(`**Current DOIs:** ${j.currentDois}`);
       if (j.backfileDois !== undefined) lines.push(`**Backfile DOIs:** ${j.backfileDois}`);
@@ -672,17 +569,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
       if (j.coverage?.length) lines.push(...coverageLines(j.coverage));
       lines.push('');
     }
-
-    if (result.recentWorks?.length) {
-      lines.push(`### Recent works`);
-      for (const w of result.recentWorks) {
-        const date = w.published?.year !== undefined ? ` (${formatDateParts(w.published)})` : '';
-        const cited =
-          w.isReferencedByCount !== undefined ? ` | Cited: ${w.isReferencedByCount}` : '';
-        lines.push(`- **${w.title ? mdText(w.title) : w.doi}**${date}${cited}`);
-        lines.push(`  DOI: ${w.doi}${w.type ? ` | Type: ${w.type}` : ''}`);
-      }
-    }
+    lines.push(...worksListLines('Recent works', result.recentWorks));
 
     return [{ type: 'text', text: lines.join('\n') }];
   },

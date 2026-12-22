@@ -249,8 +249,11 @@ export type RawCrossrefWork = {
   title?: string[];
   'short-title'?: string[];
   subtitle?: string[];
+  /** The title as first published, beside a translated `title` or a blank one; it often repeats `title`. */
+  'original-title'?: string[];
   author?: CrossrefAuthor[];
   editor?: CrossrefAuthor[];
+  translator?: CrossrefAuthor[];
   abstract?: string;
   'is-referenced-by-count'?: number;
   'references-count'?: number;
@@ -266,6 +269,8 @@ export type RawCrossrefWork = {
   'article-number'?: string;
   publisher?: string;
   'publisher-location'?: string;
+  /** Free text as deposited: `"2"`, `"0"`, `"PRIMERA EDICIÓN"`. */
+  'edition-number'?: string;
   member?: string;
   prefix?: string;
   published?: CrossrefDateParts;
@@ -284,7 +289,6 @@ export type RawCrossrefWork = {
   approved?: CrossrefDateParts;
   /** Deposited on proceedings records: proceedings articles, volumes, and series. */
   event?: CrossrefEvent;
-  subject?: string[];
   funder?: CrossrefFunder[];
   license?: CrossrefLicense[];
   link?: CrossrefLink[];
@@ -328,7 +332,6 @@ export type RawCrossrefJournal = {
   'ISSN-L'?: string | null;
   title?: string;
   publisher?: string;
-  subjects?: Array<{ name: string; ASJC?: number }>;
   'last-status-check-time'?: number;
   counts?: {
     'total-dois'?: number;

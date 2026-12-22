@@ -9,7 +9,7 @@
 
 import { createFetchMock, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { blockText } from '../helpers/content.js';
+import { blockText, renderedText } from '../helpers/content.js';
 
 vi.mock('@/config/server-config.js', () => ({
   getServerConfig: vi.fn().mockReturnValue({
@@ -171,7 +171,7 @@ describe('advisory cursor restart notices', () => {
     expect(notice).toContain(
       `rows ${rows} is above the per-call cap of ${cap}, so ${cap} was applied.`,
     );
-    expect(textOf(result)).toContain(notice);
+    expect(renderedText(textOf(result))).toContain(notice);
     if (target.cursorKey === 'works_cursor') expect(notice).not.toContain('walk is complete');
   });
   it.each(targets)('warns only after success and preserves the token on $name', async (target) => {

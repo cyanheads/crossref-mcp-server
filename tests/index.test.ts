@@ -6,7 +6,7 @@
  * @module tests/index.test
  */
 
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 const { createApp } = vi.hoisted(() => ({ createApp: vi.fn() }));
 
@@ -16,12 +16,24 @@ vi.mock('@cyanheads/mcp-ts-core', async (importOriginal) => ({
 }));
 
 describe('server instructions', () => {
-  it('tell callers nothing about configuring the polite-pool mailto', async () => {
-    await import('@/index.js');
+  let instructions: string;
 
-    const instructions: unknown = createApp.mock.calls[0]?.[0]?.instructions;
+  beforeAll(async () => {
+    await import('@/index.js');
+    instructions = createApp.mock.calls[0]?.[0]?.instructions;
+  });
+
+  it('tell callers nothing about configuring the polite-pool mailto', () => {
     expect(typeof instructions).toBe('string');
     expect(instructions).not.toContain('CROSSREF_MAILTO');
     expect(instructions).not.toMatch(/polite/i);
+  });
+
+  it('name a cursor walk as the only complete read, and say what offset pages do', () => {
+    expect(instructions).toContain(
+      'Offset pages of works can repeat or skip some, whatever the sort; only a cursor walk reads a whole list',
+    );
+    expect(instructions).toContain('`cursor="*"` with `sort="created"` on `crossref_search_works`');
+    expect(instructions).toContain('`works_cursor="*"`');
   });
 });

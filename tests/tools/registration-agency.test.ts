@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { notFoundDetail } from '@/mcp-server/tools/registration-agency.js';
-import type { CslRecord } from '@/services/crossref/crossref-service.js';
+import type { CslRecord } from '@/services/crossref/doi-registry.js';
 import { expectLinearScaling, repeatWhole } from '../helpers/scaling.js';
 
 const DOI_MESSAGE = 'No Crossref record for DOI: 10.5281/zenodo.3242074';
@@ -88,6 +88,31 @@ describe('notFoundDetail', () => {
           hint: 'Check the prefix for a typo, or find the work and its publisher with crossref_search_works.',
         },
       },
+    });
+  });
+
+  it('names the cleaned-up DOI the registry was asked about when no agency holds it, or none answered', () => {
+    const message = 'No Crossref record for DOI: 10.1038/nature99999%28x%29';
+    const cleaned = (lookup: Parameters<typeof notFoundDetail>[0]['lookup']) =>
+      notFoundDetail({
+        subject: 'doi',
+        message,
+        recovery: DOI_RECOVERY,
+        lookup,
+        lookupDoi: '10.1038/nature99999(x)',
+      });
+
+    expect(cleaned({ kind: 'unregistered' })).toEqual({
+      message: `${message} — no registration agency has registered 10.1038/nature99999(x).`,
+      data: {
+        recovery: {
+          hint: 'Check the DOI for a typo or truncation, or find the work with crossref_search_works.',
+        },
+      },
+    });
+    expect(cleaned({ kind: 'unknown' })).toEqual({
+      message: `${message} — Crossref has none for 10.1038/nature99999(x) either.`,
+      data: {},
     });
   });
 

@@ -1,9 +1,9 @@
 /**
- * @fileoverview The dated facts a work record deposits beside its publication date — the
- * conference event a proceedings paper was presented at, and the date a dissertation or standard
- * was approved — each as an output field, a projection, and a Markdown line. Both
- * crossref_get_work and crossref_search_works return them, and sharing the pieces is what keeps
- * the two tools naming, describing, and rendering each one identically.
+ * @fileoverview The dated facts a work record carries beside its publication date — the
+ * conference event a proceedings paper was presented at, the date a dissertation or standard was
+ * approved, and the times Crossref registered the DOI and last took a deposit for it — each as an
+ * output field, a projection, and a Markdown line. The tools that return a work share them, which
+ * is what keeps each one named, described, and rendered identically.
  *
  * The approval date is never a publication date. Most dissertations and standards deposit no
  * other date, and reading it as `published` would report when an institution approved a thesis,
@@ -113,4 +113,51 @@ export function projectApproved(raw: Pick<RawCrossrefWork, 'approved'>): {
 /** The approval date's Markdown line, or nothing when the record deposits none. */
 export function approvedLine(w: { approved?: DateParts | undefined }): string | undefined {
   return w.approved && `**Approved:** ${formatDateParts(w.approved)}`;
+}
+
+/** The registration-time output field, spread into a work's output schema. */
+export const createdFields = {
+  created: z
+    .string()
+    .optional()
+    .describe(
+      'When Crossref first registered the DOI, a UTC timestamp to the second, e.g. "2020-09-17T16:48:17Z". Not a publication date: a work can be registered months before or years after it is published. crossref_search_works sorts on it (sort created) and filters on it (from-created-date, until-created-date), and takes this value as a bound.',
+    ),
+};
+
+/** The last-deposit output field, spread into a work's output schema. */
+export const depositedFields = {
+  deposited: z
+    .string()
+    .optional()
+    .describe(
+      'When metadata was last deposited for the DOI, a UTC timestamp to the second. Later than created on a record that was deposited again. crossref_search_works sorts on it (sort deposited) and filters on it (from-deposit-date, until-deposit-date), and takes this value as a bound.',
+    ),
+};
+
+/** The time Crossref registered the DOI, as Crossref gives it. */
+export function projectCreated(raw: Pick<RawCrossrefWork, 'created'>): { created?: string } {
+  const created = raw.created?.['date-time'];
+  return created ? { created } : {};
+}
+
+/** The time of the latest deposit, as Crossref gives it. */
+export function projectDeposited(raw: Pick<RawCrossrefWork, 'deposited'>): { deposited?: string } {
+  const deposited = raw.deposited?.['date-time'];
+  return deposited ? { deposited } : {};
+}
+
+/** The registration time's Markdown line, or nothing when the record carries none. */
+export function createdLine(w: { created?: string | undefined }): string | undefined {
+  return w.created && `**Registered:** ${w.created}`;
+}
+
+/** The latest deposit's Markdown line, or nothing when the record carries none. */
+export function depositedLine(w: { deposited?: string | undefined }): string | undefined {
+  return w.deposited && `**Deposited:** ${w.deposited}`;
+}
+
+/** The registration time as the last part of a works-list row's DOI line, or `''` without one. */
+export function createdInList(w: { created?: string | undefined }): string {
+  return w.created ? ` | Registered: ${w.created}` : '';
 }

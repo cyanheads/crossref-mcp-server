@@ -1,10 +1,14 @@
 /**
  * @fileoverview Error contract for Crossref transport and upstream failures, for Crossref's
- * rejections of caller input, and for a works page too large for Crossref to assemble, plus the
+ * rejections of caller input, and for a works page or a request too large for Crossref, plus the
  * factory that throws against it. `CrossrefService` is shared by every tool, so the reasons it
  * can raise are declared once here, spread into each tool's `errors[]`, and used as the wire
  * recovery hint at the throw site — one table, so a tool's declared contract and the hint its
  * caller receives cannot drift apart.
+ *
+ * Each `when` is listed in the output schema of every tool declaring the entry, so it loads into
+ * every client session. It says what failed in the caller's terms; the status, the Crossref error
+ * name, and the timing behind it belong in the comment above the entry.
  * @module services/crossref/upstream-errors
  */
 
@@ -14,7 +18,8 @@ import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 /**
  * HTTP 429 that the retry budget could not clear — the retries were spent; the upstream asked
  * for a wait longer than the budget, or than what was left of the request deadline, and
- * `withRetry` failed fast; or the deadline ran out on the attempt after it.
+ * `withRetry` failed fast; or the deadline ran out on the attempt after it. A request sent once,
+ * with no retries, raises it on its first 429.
  *
  * Every 429 carries the hint {@link rateLimitHint} builds at the throw site. This `recovery` is
  * its text when the 429 carried no `Retry-After` header, so it names no interval and no
@@ -26,7 +31,7 @@ export const RATE_LIMITED = {
   reason: 'rate_limited',
   code: JsonRpcErrorCode.RateLimited,
   thrownBy: 'service',
-  when: 'Crossref answered HTTP 429 and the limit did not clear inside the retry budget, or answered it to the single-attempt published-version lookup on a preprint.',
+  when: 'Crossref limited the rate of requests, and the limit did not clear in time to answer.',
   recovery:
     'Crossref named no wait interval, so back off at least a minute before reissuing the same call, and lower the request rate.',
 } as const satisfies ErrorContract;
@@ -41,7 +46,7 @@ export const UPSTREAM_UNAVAILABLE = {
   reason: 'upstream_unavailable',
   code: JsonRpcErrorCode.ServiceUnavailable,
   thrownBy: 'service',
-  when: 'Crossref was unreachable, returned a 5xx status, or served an HTML error page instead of JSON.',
+  when: 'Crossref could not be reached, or failed to serve the request.',
   recovery:
     'The request was accepted as well-formed and Crossref failed to serve it — retry the same call in a minute rather than rewriting the query, and check https://status.crossref.org if it keeps failing.',
 } as const satisfies ErrorContract;
@@ -59,28 +64,29 @@ export const MALFORMED_RESPONSE = {
   code: JsonRpcErrorCode.SerializationError,
   thrownBy: 'service',
   retryable: false,
-  when: 'Crossref returned HTTP 200 with a body that is not valid JSON, or with facet counts in a shape this server does not read.',
+  when: 'Crossref answered with a body that is not valid JSON, or in a shape this server does not read.',
   recovery:
-    'Do not repeat the call unchanged — the same request returns the same body. Request less (fewer rows, a narrower select, or no facets) so a different response is served, or report the query that reproduces it.',
+    'Do not repeat the call unchanged — the same request returns the same body. Request less (fewer rows, fewer fields, or no facets) so a different response is served, or report the query that reproduces it.',
 } as const satisfies ErrorContract;
 
 /**
- * An attempt exceeded `CROSSREF_TIMEOUT_MS`, the request ran out of the deadline that bounds
- * all its retries (25 s, or `CROSSREF_TIMEOUT_MS` when that is longer), or Crossref answered
+ * An attempt exceeded `CROSSREF_TIMEOUT_MS`; the request ran out of the deadline that bounds
+ * all its retries (25 s, or `CROSSREF_TIMEOUT_MS` when that is longer); the requests of one tool
+ * call ran out of the deadline they share (50 s, raised the same way); or Crossref answered
  * 408/504.
  *
  * The entry stays retryable because 408 and 504 arrive at whatever speed the upstream answers,
  * so retrying one costs about what any other transient status costs. The window-expiry throw
- * site is the exception and opts itself out — see `transportError` in `crossref-service.ts`.
- * The request deadline is final by construction: nothing retries past it.
+ * site is the exception and opts itself out — see `transportError` in `crossref-client.ts`.
+ * Both deadlines are final by construction: nothing retries past either.
  */
 export const REQUEST_TIMEOUT = {
   reason: 'request_timeout',
   code: JsonRpcErrorCode.Timeout,
   thrownBy: 'service',
-  when: 'Crossref did not respond within CROSSREF_TIMEOUT_MS, did not answer before the 25 s request deadline (CROSSREF_TIMEOUT_MS when longer) that bounds every retry, or answered HTTP 408/504.',
+  when: 'Crossref did not answer in time, or a call that needs several lookups ran out of time before the last one answered.',
   recovery:
-    'Ask for less work per call — lower rows, drop select fields, or split a broad query — or raise CROSSREF_TIMEOUT_MS on the server, then retry.',
+    'Ask for less work per call — lower rows, name fewer fields, or split a broad query — or raise CROSSREF_TIMEOUT_MS on the server, then retry.',
 } as const satisfies ErrorContract;
 
 /**
@@ -91,7 +97,7 @@ export const REQUEST_TIMEOUT = {
  * Every entry carries `thrownBy: 'service'`, which is simply where these are raised — no
  * handler names one in a `ctx.fail`, because the service throws them before any handler
  * sees a result. The marker is read by `error-contract-unthrown`, which scans a handler
- * body for the literal throw; without it the rule reports all four against all seven tools.
+ * body for the literal throw; without it the rule reports all four against every tool.
  * It is lint-only metadata: each entry stays advertised, typed, and thrown exactly as it
  * was, and stays in the `ctx.fail` / `ctx.recoveryFor` reason union.
  */
@@ -114,9 +120,8 @@ export const UNKNOWN_FILTER = {
   reason: 'unknown_filter',
   code: JsonRpcErrorCode.ValidationError,
   thrownBy: 'service',
-  when: 'Crossref rejected a filter key it does not recognize (filter-not-available).',
-  recovery:
-    "Use Crossref's hyphenated filter keys — has-abstract, from-pub-date, has-full-text, has-references — taking the key the error message suggests when it names one. Crossref has no open-access flag; for openly licensed content filter on license.url with a Creative Commons license URL, e.g. http://creativecommons.org/licenses/by/4.0/.",
+  when: 'Crossref does not recognize a filter key.',
+  recovery: `Use Crossref's hyphenated filter keys — has-abstract, from-pub-date, has-full-text, has-references — taking the key the error message suggests when it names one. Crossref has no open-access flag; for openly licensed content filter on license.url with a Creative Commons license URL. It matches a URL exactly as the publisher deposited it, https or http, with or without the final slash, so repeat the key for each spelling: {"license.url":"https://creativecommons.org/licenses/by/4.0/,license.url:http://creativecommons.org/licenses/by/4.0/"}.`,
 } as const satisfies ErrorContract;
 
 /**
@@ -142,7 +147,7 @@ export const INVALID_CURSOR = {
   reason: 'invalid_cursor',
   code: JsonRpcErrorCode.ValidationError,
   thrownBy: 'service',
-  when: 'Crossref did not recognize the cursor token (HTTP 404 cursor-invalid).',
+  when: 'Crossref did not recognize the cursor token.',
   recovery:
     'Restart the walk by passing "*" as cursor (works_cursor on the journal and funder works lists), then chain only the continuation token each response returns (nextCursor, or nextWorksCursor on those lists), passed back unmodified.',
 } as const satisfies ErrorContract;
@@ -150,21 +155,58 @@ export const INVALID_CURSOR = {
 /**
  * Every other Crossref rejection of a request parameter — a filter value of the wrong type or
  * form (`type-not-valid`, `boolean-not-valid`, `date-not-valid`, …) — plus a 400 whose body does
- * not parse, and the `issn` filter values the service refuses before the request.
+ * not parse, and what this server refuses before the request: an `issn` filter value Crossref
+ * cannot read, and a journal or funder `query` with no letter or digit, which Crossref would
+ * answer with its whole index.
  */
 export const INVALID_PARAMETER = {
   reason: 'invalid_parameter',
   code: JsonRpcErrorCode.ValidationError,
   thrownBy: 'service',
-  when: 'Crossref rejected a parameter value (a filter value of the wrong type or form), or answered HTTP 400 with a body that did not parse.',
+  when: 'A value was refused: a filter value of the wrong type or form, or a journal or funder query with no letter or digit. Also when Crossref refused the request without a readable reason.',
   recovery:
     'Correct the value the error message names to the form it states — a type from the listed values, true or false for a has- flag, a yyyy-mm-dd date — then reissue the call.',
 } as const satisfies ErrorContract;
 
 /**
+ * The recovery when Crossref refuses a request whose filter holds a comma inside a value. Crossref
+ * splits a filter on commas with no escape, so it answers for the piece left behind — a malformed
+ * pair, or an unknown key when a colon follows — and neither `INVALID_PARAMETER`'s recovery nor
+ * `UNKNOWN_FILTER`'s names the comma. `withCommaRecovery` puts it on the rejection, whose reason
+ * and message stay what Crossref's answer makes them.
+ */
+export const COMMA_IN_FILTER_RECOVERY =
+  'A comma ends a filter value and starts the next filter, so no value can contain one. For a journal whose title has a comma, filter on issn or pass queryContainerTitle instead. To match either of two values, repeat the key right after the comma: {"type":"journal-article,type:book"}.';
+
+/**
+ * Crossref's web server refused the request for its length: 414 for the request line alone, 431
+ * for the line and headers together, so the limit moves with the length of the headers. `/works`
+ * serves a path and query of 8,000 characters and refuses 8,075.
+ *
+ * Declared on the three search tools, whose queries, filters, and cursors have no length limit of
+ * their own, and outside `UPSTREAM_ERROR_CONTRACT`: only a DOI no publisher registered is long
+ * enough to draw it from the others. Not checked ahead of the request, since the limit is
+ * Crossref's to move. `retryable: false`: the same request is refused on every send.
+ */
+export const REQUEST_TOO_LONG = {
+  reason: 'request_too_long',
+  code: JsonRpcErrorCode.ValidationError,
+  thrownBy: 'service',
+  retryable: false,
+  when: 'The request was too long for Crossref to accept, as one with a very long query or a filter listing many values can be.',
+  recovery:
+    'Shorten the query, or split the values a filter lists across several calls. The same request is refused every time.',
+} as const satisfies ErrorContract;
+
+/** Whether `err` is Crossref's refusal of a request for its length. */
+export function isRequestTooLong(err: unknown): boolean {
+  return err instanceof McpError && err.data?.reason === REQUEST_TOO_LONG.reason;
+}
+
+/**
  * Crossref could not assemble a works page: it answers HTTP 500 with a body naming
  * `ContentTooLongException` when the page's content passes its buffer limit. Classified on that
- * body in `CrossrefService.responseError`, which puts the two sizes Crossref's message gives in
+ * body in `CrossrefClient.responseError`, which puts the two sizes Crossref's message gives in
  * the error's message; every other 500 stays `upstream_unavailable`.
  *
  * A `ValidationError` with `retryable: false` rather than an upstream reason, because the refusal
@@ -172,27 +214,28 @@ export const INVALID_PARAMETER = {
  * the caller's next move, not a retry. The recovery names a ratio rather than a row count: the
  * sizes Crossref reports are not proportional to `rows` (on one filter their ratio said 194 of 200
  * rows fit, and 190 was refused three times while 180 was served), so neither they nor the
- * request predict the row count that fits. Half the rows was served on every page measured, but
- * a filter matching fewer works than `rows` can leave a halved page almost unchanged, hence the
- * second halving; leaving out `author` served every page measured at the cap. It is declared on
- * `crossref_search_works` alone, since the journal and funder works lists select no author lists,
- * and outside `UPSTREAM_ERROR_CONTRACT`, since lowering `rows` means nothing on the single-record
- * tools.
+ * request predict the row count that fits. A page of 1,000 collaboration papers was refused again
+ * at 500 and at 250 and served at 125, so the recovery puts no number on the halvings. It names
+ * both contributor lists because Crossref reads a work's whole one to serve either: a page refused
+ * with `author` selected is refused, at the same size, with `editor` alone, and every page measured
+ * was served without the two. It is declared on `crossref_search_works` alone, since the journal
+ * and funder works lists select no contributors, and outside `UPSTREAM_ERROR_CONTRACT`, since
+ * lowering `rows` means nothing on the single-record tools.
  */
 export const PAGE_TOO_LARGE = {
   reason: 'page_too_large',
   code: JsonRpcErrorCode.ValidationError,
   thrownBy: 'service',
   retryable: false,
-  when: 'Crossref answered HTTP 500 naming ContentTooLongException: the page was too large for it to assemble, which a page under either rows cap can be when its works carry long author lists.',
+  when: 'The page was too large for Crossref to assemble, which a page within the rows cap can be when its works carry long author lists.',
   recovery:
-    'Halve rows, and halve again if that page is refused too, or pass fields without author — an omitted fields selects author, and author lists are what fill a page this large. Trimming rows by a few can be refused again, and reissuing the same call always is.',
+    'Halve rows until the page is served, or pass fields without author and editor — an omitted fields selects both, and contributor lists are what fill a page this large. Trimming rows by a few can be refused again, and reissuing the same call always is.',
 } as const satisfies ErrorContract;
 
 /**
  * Crossref rejected the CSL style ID requested on `/works/{doi}/transform`: it answers HTTP 406
  * with `content-type: text/x-bibliography` and a JSON body naming `style-not-found`. Classified
- * in `CrossrefService` without retrying, and aborts the whole citation batch because the style
+ * in `citation-batch.ts` without retrying, and aborts the whole citation batch because the style
  * applies to every DOI in the call. Every recovery style listed below was verified live against
  * `/works/{doi}/transform` (`vancouver` and `chicago-note-bibliography` are rejected by Crossref).
  */
@@ -201,7 +244,7 @@ export const STYLE_NOT_FOUND = {
   code: JsonRpcErrorCode.ValidationError,
   thrownBy: 'service',
   retryable: false,
-  when: 'Crossref rejected the requested CSL style ID on /works/{doi}/transform with HTTP 406 (style-not-found).',
+  when: 'Crossref does not recognize the requested CSL style ID.',
   recovery:
     'Use a supported Crossref CSL style ID such as apa, ieee, chicago-author-date, elsevier-vancouver, nature, or modern-language-association, or omit style to default to apa.',
 } as const satisfies ErrorContract;
@@ -274,9 +317,11 @@ export function upstreamError(
  * reasons above from Crossref's own `type`; a 404 is either the same kind of rejection
  * (`cursor-invalid`, read from the body) or a missing record the tool handlers turn into their
  * own typed reasons (`doi_not_found`, `issn_not_found`). Re-classifying either here would bury
- * those.
+ * those. 414 and 431 are the caller's too, but the web server ahead of Crossref's API sends them,
+ * with no rejection body to read a reason from.
  */
 export function upstreamEntryForStatus(status: number): ErrorContract | undefined {
+  if (status === 414 || status === 431) return REQUEST_TOO_LONG;
   if (status === 429) return RATE_LIMITED;
   if (status === 408 || status === 504) return REQUEST_TIMEOUT;
   if (status >= 500) return UPSTREAM_UNAVAILABLE;

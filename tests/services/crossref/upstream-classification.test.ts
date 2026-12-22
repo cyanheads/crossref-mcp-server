@@ -14,7 +14,7 @@
 
 import { readFileSync } from 'node:fs';
 import type { UnderlyingDefaultSource } from 'node:stream/web';
-import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
+import { type ErrorContract, JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import {
   createFetchMock,
   createMockContext,
@@ -23,7 +23,7 @@ import {
 import { logger } from '@cyanheads/mcp-ts-core/utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { blockText, renderedText } from '../../helpers/content.js';
-import { hang, workList } from '../../helpers/crossref-responses.js';
+import { hang, answerAfter as respondAfter, workList } from '../../helpers/crossref-responses.js';
 import { expectLinearScaling } from '../../helpers/scaling.js';
 
 /** The SDK's `CallToolResult`, reached through the runner so the SDK stays a transitive dep. */
@@ -46,11 +46,8 @@ import {
   searchJournalsTool,
   searchWorksTool,
 } from '@/mcp-server/tools/definitions/index.js';
-import {
-  getCrossrefService,
-  initCrossrefService,
-  pageTooLarge,
-} from '@/services/crossref/crossref-service.js';
+import { getCrossrefService, initCrossrefService } from '@/services/crossref/crossref-service.js';
+import * as upstreamErrors from '@/services/crossref/upstream-errors.js';
 import {
   MALFORMED_RESPONSE,
   RATE_LIMITED,
@@ -58,12 +55,16 @@ import {
   UPSTREAM_ERROR_CONTRACT,
   UPSTREAM_UNAVAILABLE,
 } from '@/services/crossref/upstream-errors.js';
+import { pageTooLarge } from '@/services/crossref/upstream-rejections.js';
 
 const DOI = '10.1038/nature12373';
 const WORKS_ROUTE = /\/works/;
 
 /** The configured `CROSSREF_BASE_URL` the mocked config above serves. */
 const BASE_URL = 'https://api.crossref.test';
+
+/** Every route the service calls on that base URL. */
+const BASE_URL_ROUTE = /^https:\/\/api\.crossref\.test\//;
 
 /** `withRetry`'s default budget: one attempt plus three retries. */
 const TOTAL_ATTEMPTS = 4;
@@ -87,6 +88,7 @@ function startWithoutMailto(): void {
     baseUrl: BASE_URL,
     timeoutMs: 10_000,
     clampLimits: true,
+    normalizeInputs: true,
   });
   initCrossrefService();
 }
@@ -1047,20 +1049,8 @@ const rateLimitedFor =
     new Response('slow down', { status: 429, headers: { 'retry-after': retryAfter } });
 
 /** Answer `status` after `ms` of fake time, unless the request is aborted first. */
-const answerAfter =
-  (ms: number, status: number): Responder =>
-  (request) =>
-    new Promise<Response>((resolve, reject) => {
-      const timer = setTimeout(() => resolve(new Response('', { status })), ms);
-      request.signal.addEventListener(
-        'abort',
-        () => {
-          clearTimeout(timer);
-          reject(request.signal.reason);
-        },
-        { once: true },
-      );
-    });
+const answerAfter = (ms: number, status: number): Responder =>
+  respondAfter(ms, () => new Response('', { status }));
 
 /** A pending call whose settlement can be read while fake time advances. */
 function track<T>(promise: Promise<T>) {
@@ -1310,6 +1300,7 @@ describe('the request deadline', () => {
       baseUrl: BASE_URL,
       timeoutMs: 40_000,
       clampLimits: true,
+      normalizeInputs: true,
     });
     initCrossrefService();
     http.route({ match: WORKS_ROUTE, respond: hang });
@@ -1505,6 +1496,11 @@ describe('Crossref rejections of caller input', () => {
      */
     expect(textOf(result)).toContain('license.url');
     expect(textOf(result)).not.toContain('directory:DOAJ');
+    // Publishers deposit one licence under several URLs, and the filter matches each exactly.
+    expect(textOf(result)).toContain(
+      '{"license.url":"https://creativecommons.org/licenses/by/4.0/,license.url:http://creativecommons.org/licenses/by/4.0/"}',
+    );
+    expect(textOf(result)).toContain('https or http, with or without the final slash');
   });
 
   it('reports a date sort paired with a cursor as sort_cursor_conflict', async () => {
@@ -1708,6 +1704,134 @@ describe('Crossref rejections of caller input', () => {
     expect(http.calls).toHaveLength(1);
   });
 
+  /**
+   * Crossref splits a filter on commas with no escape, and refuses the piece a value's own comma
+   * leaves behind: as a malformed pair, as an unknown key when a colon follows, or as both. None
+   * of those answers says what a comma does, so the recovery does, whichever reason it lands on.
+   */
+  describe('a filter value holding a comma', () => {
+    const COMMA_RECOVERY =
+      'A comma ends a filter value and starts the next filter, so no value can contain one. For a journal whose title has a comma, filter on issn or pass queryContainerTitle instead. To match either of two values, repeat the key right after the comma: {"type":"journal-article,type:book"}.';
+
+    const pairListInvalid = (pair: string): RejectionEntry => ({
+      type: 'pair-list-form-invalid',
+      value: pair,
+      message: `Pair list form specified as '${pair}' but should be of the form: key:val,...,keyN:valN`,
+    });
+
+    it.each<[string, Record<string, string>, RejectionEntry[], string, string]>([
+      [
+        'a title',
+        { 'container-title': 'Science, Technology, & Human Values' },
+        [
+          pairListInvalid('container-title:Science, Technology, & Human Values'),
+          filterNotAvailable(' Technology'),
+          filterNotAvailable(' & Human Values'),
+        ],
+        'invalid_parameter',
+        `Crossref rejected the request: "container-title:Science, Technology, & Human Values" — Pair list form specified as 'container-title:Science, Technology, & Human Values' but should be of the form: key:val,...,keyN:valN; filter key " Technology" is not a Crossref filter; filter key " & Human Values" is not a Crossref filter`,
+      ],
+      [
+        'a title with a colon after the comma',
+        { 'container-title': 'Physics, Chemistry: A Journal' },
+        [filterNotAvailable(' Chemistry')],
+        'unknown_filter',
+        'Crossref rejected the request: filter key " Chemistry" is not a Crossref filter',
+      ],
+      [
+        'two types with a space after the comma',
+        { type: 'journal-article, type:book' },
+        [filterNotAvailable(' type')],
+        'unknown_filter',
+        'Crossref rejected the request: filter key " type" is not a Crossref filter',
+      ],
+      [
+        'an award number',
+        { 'has-abstract': 'true', 'award.number': 'NNX,17' },
+        [pairListInvalid('award.number:NNX,17'), filterNotAvailable('17')],
+        'invalid_parameter',
+        `Crossref rejected the request: "award.number:NNX,17" — Pair list form specified as 'award.number:NNX,17' but should be of the form: key:val,...,keyN:valN; filter key "17" is not a Crossref filter`,
+      ],
+    ])(
+      'is answered with what a comma does: %s',
+      async (_name, filter, entries, reason, message) => {
+        http.route({ match: WORKS_ROUTE, respond: () => validationFailure(...entries) });
+
+        const result = await searchWorks({ filter, rows: 1 });
+
+        const error = expectRejection(result, reason, COMMA_RECOVERY);
+        expect(error.message).toBe(message);
+        expect(error.data?.rejected).toEqual(entries.map(({ type, value }) => ({ type, value })));
+        // The example is one to send back, so it reads as written in the text too.
+        expect(textOf(result)).toContain('{"type":"journal-article,type:book"}');
+        expect(http.calls).toHaveLength(1);
+      },
+    );
+
+    it('is answered the same way when the body of the 400 does not parse', async () => {
+      http.route({
+        match: WORKS_ROUTE,
+        respond: () => new Response('<html>Bad Request</html>', { status: 400 }),
+      });
+
+      const result = await searchWorks({ filter: { type: 'journal-article,book' }, rows: 1 });
+
+      expectRejection(result, 'invalid_parameter', COMMA_RECOVERY);
+    });
+
+    it('keeps the key suggestion beside it, as code', async () => {
+      http.route({
+        match: WORKS_ROUTE,
+        respond: () => validationFailure(filterNotAvailable('has_abstract')),
+      });
+
+      const result = await searchWorks({
+        filter: { has_abstract: 'true', 'award.number': 'NNX,17' },
+        rows: 1,
+      });
+
+      const error = expectRejection(result, 'unknown_filter', COMMA_RECOVERY);
+      expect(error.data).toMatchObject({ suggestion: 'has-abstract' });
+      expect(textOf(result)).toContain('did you mean "`has-abstract`"?');
+    });
+
+    it.each<[Record<string, string>, RejectionEntry, string]>([
+      [
+        { type: 'journal-article,has_abstract:true' },
+        filterNotAvailable('has_abstract'),
+        'unknown_filter',
+      ],
+      [{ type: 'journal-articl,type:book' }, TYPE_NOT_VALID('journal-articl'), 'invalid_parameter'],
+    ])(
+      'leaves the declared recovery on %j, whose comma starts a filter',
+      async (filter, entry, reason) => {
+        http.route({ match: WORKS_ROUTE, respond: () => validationFailure(entry) });
+
+        const result = await searchWorks({ filter, rows: 1 });
+
+        expectRejection(result, reason, declaredRecovery(searchWorksTool, reason));
+      },
+    );
+
+    it('leaves every failure but a refused request with its own recovery', async () => {
+      const filter = { 'award.number': 'NNX,17' };
+      http.route({ match: WORKS_ROUTE, respond: cursorInvalid });
+      expectRejection(
+        await searchWorks({ filter, cursor: 'garbage', rows: 1 }),
+        'invalid_cursor',
+        declaredRecovery(searchWorksTool, 'invalid_cursor'),
+      );
+
+      http.reset();
+      http.route({ match: WORKS_ROUTE, respond: () => new Response('', { status: 503 }) });
+      const unavailable = await searchWorks({ filter, rows: 1 });
+      expect(errorOf(unavailable).data).toMatchObject({
+        reason: 'upstream_unavailable',
+        recovery: { hint: UPSTREAM_UNAVAILABLE.recovery },
+      });
+    });
+  });
+
   it('is declared on the tools that can reach it, with one recovery per reason', () => {
     const reasons = (definition: { errors?: ReadonlyArray<{ reason: string }> }) =>
       (definition.errors ?? []).map((entry) => entry.reason);
@@ -1734,6 +1858,71 @@ describe('Crossref rejections of caller input', () => {
           declaredRecovery(searchWorksTool, reason),
         );
       }
+    }
+  });
+});
+
+/**
+ * Crossref's web server refuses a request line, or a request line and headers together, past its
+ * limit: 414 and 431, each with a small HTML page, on every route.
+ */
+describe('a request too long for Crossref', () => {
+  const RECOVERY =
+    'Shorten the query, or split the values a filter lists across several calls. The same request is refused every time.';
+
+  const tooLong = (status: 414 | 431): Response => {
+    const reason = status === 414 ? 'URI Too Long' : 'Request Header Fields Too Large';
+    return new Response(`<h1>Bad Message ${status}</h1><pre>reason: ${reason}</pre>`, {
+      status,
+      statusText: reason,
+      headers: { 'content-type': 'text/html;charset=iso-8859-1' },
+    });
+  };
+
+  const tools = {
+    crossref_search_works: () =>
+      runToolContract(searchWorksTool, {
+        filter: { doi: Array.from({ length: 250 }, (_, i) => `10.1000/${i}`).join(',doi:') },
+        rows: 250,
+      }),
+    crossref_search_journals: () =>
+      runToolContract(searchJournalsTool, { query: 'a'.repeat(8_030) }),
+    crossref_search_funders: () => runToolContract(searchFundersTool, { query: 'a'.repeat(9_000) }),
+  };
+
+  describe.each(Object.keys(tools) as Array<keyof typeof tools>)('on %s', (name) => {
+    it.each([
+      [414, 'Crossref returned HTTP 414 URI Too Long.'],
+      [431, 'Crossref returned HTTP 431 Request Header Fields Too Large.'],
+    ] as const)('fails a %i as request_too_long after one attempt', async (status, message) => {
+      http.route({ match: BASE_URL_ROUTE, respond: () => tooLong(status) });
+
+      const result = await settle(tools[name]());
+
+      const error = errorOf(result);
+      expect(error.code).toBe(JsonRpcErrorCode.ValidationError);
+      expect(error.message).toBe(message);
+      expect(error.data).toMatchObject({
+        reason: 'request_too_long',
+        retryable: false,
+        recovery: { hint: RECOVERY },
+      });
+      const rendered = renderedText(textOf(result));
+      expect(rendered).toContain(`Recovery: ${RECOVERY}`);
+      expect(rendered).toContain('(reason request_too_long · not retryable)');
+      const wire = JSON.stringify(result);
+      expect(wire).not.toContain('Bad Message');
+      expect(wire).not.toContain('api.crossref.test');
+      expect(http.calls).toHaveLength(1);
+    });
+  });
+
+  it('leaves the client statuses beside it unclaimed', async () => {
+    for (const status of [401, 406, 413, 415, 430, 432]) {
+      http.reset();
+      http.route({ match: BASE_URL_ROUTE, respond: () => new Response('', { status }) });
+      const result = await settle(runToolContract(searchWorksTool, { query: 'crispr', rows: 1 }));
+      expect(errorOf(result).data?.reason, String(status)).not.toBe('request_too_long');
     }
   });
 });
@@ -1884,7 +2073,7 @@ describe('a page too large for Crossref to assemble', () => {
   }
 
   const RECOVERY =
-    'Halve rows, and halve again if that page is refused too, or pass fields without author — an omitted fields selects author, and author lists are what fill a page this large. Trimming rows by a few can be refused again, and reissuing the same call always is.';
+    'Halve rows until the page is served, or pass fields without author and editor — an omitted fields selects both, and contributor lists are what fill a page this large. Trimming rows by a few can be refused again, and reissuing the same call always is.';
   const WITH_SIZES =
     "Crossref could not serve this page (HTTP 500): it reported the page's content at 107929917 bytes, over its 104857600-byte buffer limit.";
   const WITHOUT_SIZES =
@@ -1970,7 +2159,7 @@ describe('a page too large for Crossref to assemble', () => {
       });
     };
 
-  /** The call the refused page came from: a heavy filter, at the opt-in tier's 200-row cap. */
+  /** The call the refused page came from: a filter whose works carry long author lists, at 200 rows. */
   const searchHeavyPage = () =>
     settle(
       runToolContract(searchWorksTool, {
@@ -2177,10 +2366,7 @@ describe('a page too large for Crossref to assemble', () => {
     expect(http.calls).toHaveLength(TOTAL_ATTEMPTS);
   });
 
-  it('leaves the upstream_unavailable contract text as it was', () => {
-    expect(UPSTREAM_UNAVAILABLE.when).toBe(
-      'Crossref was unreachable, returned a 5xx status, or served an HTML error page instead of JSON.',
-    );
+  it('leaves the upstream_unavailable recovery as it was', () => {
     expect(UPSTREAM_UNAVAILABLE.recovery).toBe(
       'The request was accepted as well-formed and Crossref failed to serve it — retry the same call in a minute rather than rewriting the query, and check https://status.crossref.org if it keeps failing.',
     );
@@ -2274,6 +2460,7 @@ describe('a page too large for Crossref to assemble', () => {
         baseUrl: BASE_URL,
         timeoutMs: 1_000,
         clampLimits: true,
+        normalizeInputs: true,
       });
       initCrossrefService();
       serveStalled500();
@@ -2362,6 +2549,49 @@ describe('a page too large for Crossref to assemble', () => {
 });
 
 describe('upstream error contract', () => {
+  /** Every entry the module declares, by reason. */
+  const ENTRIES = Object.values<unknown>(upstreamErrors).filter(
+    (value): value is ErrorContract =>
+      typeof value === 'object' && value !== null && 'reason' in value && 'when' in value,
+  );
+
+  /**
+   * Each tool's output schema lists `when` for every reason it declares, so the text loads into
+   * every client session: what failed, not how the request was made or which status answered it.
+   */
+  it('says in each when what failed, with no upstream mechanics', () => {
+    expect(ENTRIES.map((entry) => entry.reason).sort()).toEqual([
+      'invalid_cursor',
+      'invalid_parameter',
+      'malformed_response',
+      'page_too_large',
+      'rate_limited',
+      'request_timeout',
+      'request_too_long',
+      'sort_cursor_conflict',
+      'style_not_found',
+      'unknown_filter',
+      'upstream_unavailable',
+    ]);
+    for (const { reason, when } of ENTRIES) {
+      expect(when, reason).not.toMatch(
+        /HTTP|\b[45]\d\d\b|\b5xx\b|\/works|CROSSREF_|\d+ ?s\b|retry|deadline|attempt|not-available|-invalid|-not-found|ContentTooLong/i,
+      );
+    }
+  });
+
+  it('names no request parameter of Crossref in a recovery', () => {
+    for (const { reason, recovery } of ENTRIES) {
+      expect(recovery, reason).not.toMatch(/\bselect\b|\/works|\b[45]\d\d\b|deadline/i);
+    }
+    expect(MALFORMED_RESPONSE.recovery).toBe(
+      'Do not repeat the call unchanged — the same request returns the same body. Request less (fewer rows, fewer fields, or no facets) so a different response is served, or report the query that reproduces it.',
+    );
+    expect(REQUEST_TIMEOUT.recovery).toBe(
+      'Ask for less work per call — lower rows, name fewer fields, or split a broad query — or raise CROSSREF_TIMEOUT_MS on the server, then retry.',
+    );
+  });
+
   it('is declared on every tool, since every tool reaches Crossref through the service', () => {
     for (const definition of allToolDefinitions) {
       const declared = (definition.errors ?? []).map((entry) => entry.reason);

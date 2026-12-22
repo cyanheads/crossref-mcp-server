@@ -5,10 +5,10 @@
 
 import { JsonRpcErrorCode, requestCancelled } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, getEnrichment, runToolContract } from '@cyanheads/mcp-ts-core/testing';
-import { HtmlRenderer, Parser } from 'commonmark';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getReferencesTool } from '@/mcp-server/tools/definitions/get-references.tool.js';
-import { blockText } from '../helpers/content.js';
+import { blockText, commonmark } from '../helpers/content.js';
+import { CALL_SCOPE, openCall } from '../helpers/mock-service.js';
 
 // Mock the service module so tests never hit the network
 vi.mock('@/services/crossref/crossref-service.js', async (importOriginal) => {
@@ -26,6 +26,7 @@ const mockLookup = vi.fn();
 
 beforeEach(() => {
   vi.mocked(getCrossrefService).mockReturnValue({
+    openCall,
     getWork: mockGetWork,
     getDoiRegistration: mockLookup,
   } as unknown as ReturnType<typeof getCrossrefService>);
@@ -33,11 +34,6 @@ beforeEach(() => {
   mockLookup.mockReset();
   mockLookup.mockResolvedValue({ kind: 'unknown' });
 });
-
-/** What a CommonMark reader shows for a Markdown document, as HTML. */
-function commonmark(markdown: string): string {
-  return new HtmlRenderer().render(new Parser().parse(markdown));
-}
 
 const REF_LIST = [
   {
@@ -482,7 +478,11 @@ describe('getReferencesTool', () => {
         'No Crossref record for DOI: 10.5281/zenodo.3242074 — it is registered with DataCite, not Crossref.';
       const hint =
         "No Crossref tool can return a DOI registered with DataCite; query DataCite's metadata service for it.";
-      expect(mockLookup).toHaveBeenCalledWith('10.5281/zenodo.3242074', expect.anything());
+      expect(mockLookup).toHaveBeenCalledWith(
+        '10.5281/zenodo.3242074',
+        expect.anything(),
+        CALL_SCOPE,
+      );
       expect(error.message).toBe(message);
       expect(error.data).toMatchObject({
         reason: 'doi_not_found',
@@ -770,7 +770,7 @@ describe('getReferencesTool', () => {
     const input = getReferencesTool.input.parse({ doi: 'https://doi.org/10.1038/nature12373' });
     const result = await getReferencesTool.handler(input, ctx);
 
-    expect(mockGetWork).toHaveBeenCalledWith('10.1038/nature12373', ctx);
+    expect(mockGetWork).toHaveBeenCalledWith('10.1038/nature12373', ctx, CALL_SCOPE);
     expect(result.doi).toBe('10.1038/nature12373');
   });
 
@@ -1263,7 +1263,7 @@ describe('getReferencesTool trailing punctuation retry and DOI aliases (#127, #1
     expect(result.isError).toBeFalsy();
     expect(mockGetWork).toHaveBeenCalledTimes(2);
     expect(mockGetWork.mock.calls[1]?.[0]).toBe(stripped);
-    const expected = `No Crossref record was found for ${stripped}.; retried without trailing punctuation as ${stripped}.`;
+    const expected = `No Crossref record was found for ${stripped}.; it was found as ${stripped}.`;
     expect(result.structuredContent).toMatchObject({
       doi: '10.1038/s41586-020-2649-2',
       referenceCount: 2,
@@ -1280,7 +1280,7 @@ describe('getReferencesTool trailing punctuation retry and DOI aliases (#127, #1
 
     expect(result.isError).toBe(true);
     expect(mockGetWork).toHaveBeenCalledTimes(1);
-    expect(mockLookup).toHaveBeenCalledWith('10.1038/.', expect.anything());
+    expect(mockLookup).toHaveBeenCalledWith('10.1038/.', expect.anything(), CALL_SCOPE);
   });
 
   it('on double miss for DataCite DOI with trailing dot, queries stripped DOI and names it', async () => {
@@ -1296,7 +1296,7 @@ describe('getReferencesTool trailing punctuation retry and DOI aliases (#127, #1
     const result = await runToolContract(getReferencesTool, { doi: raw });
 
     expect(result.isError).toBe(true);
-    expect(mockLookup).toHaveBeenCalledWith(stripped, expect.anything());
+    expect(mockLookup).toHaveBeenCalledWith(stripped, expect.anything(), CALL_SCOPE);
     expect(result.structuredContent).toMatchObject({
       error: {
         message: `No Crossref record for DOI: ${raw} — ${stripped} is registered with DataCite, not Crossref. DataCite's citation: title "Zenodo record".`,
@@ -1307,7 +1307,7 @@ describe('getReferencesTool trailing punctuation retry and DOI aliases (#127, #1
 
   it('composes retry, alias, clamp, and branch notices across all four return branches', async () => {
     const retryPart =
-      'No Crossref record was found for 10.2307/1164009.; retried without trailing punctuation as 10.2307/1164009.';
+      'No Crossref record was found for 10.2307/1164009.; it was found as 10.2307/1164009.';
     const aliasPart =
       "Crossref has aliased 10.2307/1164009 to 10.3102/01623737004002141; this is that DOI's record.";
     const clampPart = 'limit 4001 is above the per-call cap of 4000, so 4000 was applied.';
@@ -1360,5 +1360,116 @@ describe('getReferencesTool trailing punctuation retry and DOI aliases (#127, #1
     mockGetWork.mockResolvedValueOnce({ DOI: '10.1038/nature12373', reference: refs(2) });
     const result = await runToolContract(getReferencesTool, { doi: '10.1038/NATURE12373' });
     expect(result.structuredContent).not.toHaveProperty('notice');
+  });
+});
+
+/**
+ * The spellings themselves are tabled in doi.test.ts and the schema in doi-input.test.ts; these pin
+ * this tool's wiring: the raw argument reaches the reader, so a link is cut as a link, and both
+ * DOIs reach the caller on both surfaces.
+ */
+describe('getReferencesTool reads a pasted DOI (#133)', () => {
+  const LANCET = '10.1016/S0140-6736(20)31180-6';
+  const found = { DOI: LANCET.toLowerCase(), reference: [{ key: 'r1', unstructured: 'Ref 1.' }] };
+
+  it.each([
+    ['a percent-encoded link', 'https://doi.org/10.1016/S0140-6736%2820%2931180-6', LANCET],
+    ['a link with a query string', `https://doi.org/${LANCET}?utm_source=x`, LANCET],
+  ])('looks %s up again cleaned up and names both DOIs', async (_label, pasted, cleaned) => {
+    mockGetWork.mockResolvedValueOnce(null).mockResolvedValueOnce(found);
+
+    const result = await runToolContract(getReferencesTool, { doi: pasted });
+
+    const typed = pasted.replace('https://doi.org/', '');
+    const notice = `No Crossref record was found for ${typed}; it was found as ${cleaned}.`;
+    expect(mockGetWork.mock.calls.map(([doi]) => doi)).toEqual([typed, cleaned]);
+    expect(mockLookup).not.toHaveBeenCalled();
+    expect(result.structuredContent).toMatchObject({ doi: found.DOI, referenceCount: 1, notice });
+    expect(result.content.map(blockText).join('\n')).toContain(notice);
+  });
+
+  it.each([
+    ['an encoded slash', 'https://doi.org/10.1016%2FS0140-6736(20)31180-6'],
+    ['a label with a space', `DOI: ${LANCET}`],
+    ['no scheme', `doi.org/${LANCET}`],
+    ['the www host', `https://www.doi.org/${LANCET}`],
+    ['padding', ` ${LANCET} `],
+    ['angle brackets', `<https://doi.org/${LANCET}>`],
+  ])('takes a DOI with %s in one request and without a notice', async (_label, pasted) => {
+    mockGetWork.mockResolvedValueOnce(found);
+
+    const result = await runToolContract(getReferencesTool, { doi: pasted });
+
+    expect(result.isError).toBeFalsy();
+    expect(mockGetWork.mock.calls.map(([doi]) => doi)).toEqual([LANCET]);
+    expect(result.structuredContent).not.toHaveProperty('notice');
+  });
+
+  it('names the cleaned DOI when neither spelling is registered', async () => {
+    mockGetWork.mockResolvedValue(null);
+    mockLookup.mockResolvedValue({ kind: 'unregistered' });
+
+    const result = await runToolContract(getReferencesTool, {
+      doi: 'https://doi.org/10.1038/nature99999%28x%29',
+    });
+
+    const message =
+      'No Crossref record for DOI: 10.1038/nature99999%28x%29 — no registration agency has registered 10.1038/nature99999(x).';
+    expect(mockLookup).toHaveBeenCalledWith(
+      '10.1038/nature99999(x)',
+      expect.anything(),
+      CALL_SCOPE,
+    );
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        message,
+        data: { reason: 'doi_not_found', doi: '10.1038/nature99999%28x%29' },
+      },
+    });
+    expect(result.content.map(blockText).join('\n')).toContain(message);
+  });
+
+  it('logs a pasted form under this tool and input', async () => {
+    mockGetWork.mockResolvedValue(found);
+    const ctx = createMockContext({ errors: getReferencesTool.errors });
+    const info = vi.spyOn(ctx.log, 'info');
+
+    await getReferencesTool.handler(getReferencesTool.input.parse({ doi: `DOI: ${LANCET}` }), ctx);
+
+    expect(info).toHaveBeenCalledWith('Read a DOI input from a pasted form', {
+      tool: 'crossref_get_references',
+      param: 'doi',
+      given: `DOI: ${LANCET}`,
+      read: LANCET,
+    });
+  });
+
+  it('takes only the bare and resolver forms when CROSSREF_NORMALIZE_INPUTS is false', async () => {
+    vi.resetModules();
+    vi.stubEnv('CROSSREF_NORMALIZE_INPUTS', 'false');
+    try {
+      const { getReferencesTool: strict } = await import(
+        '@/mcp-server/tools/definitions/get-references.tool.js'
+      );
+      expect(strict.input.safeParse({ doi: `https://doi.org/${LANCET}` }).success).toBe(true);
+      expect(strict.input.safeParse({ doi: `DOI: ${LANCET}` }).success).toBe(false);
+      expect(strict.input.shape.doi.description).not.toContain('www.doi.org');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('never cuts a bare DOI at "?", and says so by asking about it as typed', async () => {
+    mockGetWork.mockResolvedValue(null);
+    mockLookup.mockResolvedValue({ kind: 'unregistered' });
+
+    const result = await runToolContract(getReferencesTool, { doi: `${LANCET}?utm_source=x` });
+
+    expect(mockGetWork.mock.calls.map(([doi]) => doi)).toEqual([`${LANCET}?utm_source=x`]);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        message: `No Crossref record for DOI: ${LANCET}?utm_source=x — no registration agency has registered this DOI.`,
+      },
+    });
   });
 });

@@ -8,18 +8,32 @@
  * registry has deprecated is reported with its successor's ID rather than redirected to it. A
  * `funder_doi` lookup relays the funder's registry descendants, whose works the funded-works list
  * counts and a `funder` filter on the ID alone does not, and the registry's two work counts, which
- * leave out the grant records both of those count. A blank `query` or `funder_doi` is read
- * as omitted, and a page with no funder renders nothing of its own, so the notice naming why
- * leads `content[]`.
+ * leave out the grant records both of those count. Every one of these counts reads Funder Registry
+ * IDs alone, so none sees a work that names the funder only by ROR. A blank `query` or
+ * `funder_doi` is read as omitted, and a page with no funder renders nothing of its own, so the
+ * notice naming why leads `content[]`.
  * @module mcp-server/tools/definitions/search-funders.tool
  */
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { isBlank, nonBlank } from '@/mcp-server/tools/blank-input.js';
-import { cursorNotice } from '@/mcp-server/tools/cursor-notice.js';
+import { doiFormsText, funderDoiSchema, readFunderDoi } from '@/mcp-server/tools/doi-input.js';
 import { GRANT_TITLE_NOTICE, hasUntitledGrant } from '@/mcp-server/tools/grant-rows.js';
 import { mdText, mdTextInHeading } from '@/mcp-server/tools/markdown-text.js';
+import {
+  ambiguousMatch,
+  nameSearchNotices,
+  noMatchNotice,
+  renderNotice,
+} from '@/mcp-server/tools/name-search-notice.js';
+import {
+  CLAMP_CAVEAT,
+  listWindowNotice,
+  pastEndNotice,
+  unfilteredNotice,
+  unusedInputNotices,
+} from '@/mcp-server/tools/name-search-page.js';
 import {
   type ClampedPageSize,
   clampPageSize,
@@ -29,21 +43,34 @@ import {
   ROWS_CEILING,
 } from '@/mcp-server/tools/page-size.js';
 import {
-  type FundersSearchOptions,
-  getCrossrefService,
-  type ListSearchResult,
+  projectWorksListRow,
+  readWorksPage,
+  WorksListRowSchema,
+  worksListLines,
+} from '@/mcp-server/tools/works-list.js';
+import { getCrossrefService } from '@/services/crossref/crossref-service.js';
+import { normalizeText } from '@/services/crossref/markup-text.js';
+import { canNameRecord } from '@/services/crossref/name-query.js';
+import type { FundersSearchOptions, ListSearchResult } from '@/services/crossref/name-search.js';
+import {
   NAME_SEARCH_OFFSET_CAP,
   nextPageOffset,
   WORKS_OFFSET_CAP,
-} from '@/services/crossref/crossref-service.js';
-import { formatDateParts, resolveWorkSummaryDate } from '@/services/crossref/date-parts.js';
-import { normalizeMarkupText, normalizeText } from '@/services/crossref/markup-text.js';
+} from '@/services/crossref/paging.js';
 import type { RawCrossrefFunder } from '@/services/crossref/types.js';
 import {
   INVALID_CURSOR,
   INVALID_PARAMETER,
+  REQUEST_TOO_LONG,
   UPSTREAM_ERROR_CONTRACT,
 } from '@/services/crossref/upstream-errors.js';
+
+/** The works every funder count and the funded-works list cover, and the route to the rest. */
+const ROR_SCOPE =
+  'Covers works that name the funder by Funder Registry ID; one that names it only by ROR is not included. crossref_search_works finds those with filter {"ror-id": "<ROR>"}, taking the ROR that crossref_get_work returns in funders[].ror, but that filter also matches author affiliations, so its total is not a funding count.';
+
+const ROR_NARROWING =
+  'Adding "has-funder-ror-id": "true" narrows that filter without separating the two.';
 
 const FunderSchema = z
   .object({
@@ -61,13 +88,13 @@ const FunderSchema = z
       .number()
       .optional()
       .describe(
-        'The Funder Registry record\'s own work count for this ID: the works a crossref_search_works funder filter on the ID matches, less the grant records among them, and not counting the funder\'s registry descendants (descendantWorksCount adds those). That filter counts every grant DOI the funder registers and this count does not. To count without grants under other filters, call crossref_search_works with filter {"funder": "<id>"} and rows: 0, then subtract from totalResults the Grant count of facets {"type-name": "*"} or the totalResults of the same call with "type": "grant" added to the filter. Returned on a funder_doi lookup; name-query rows omit it.',
+        `The Funder Registry record's own work count for this ID: the works a crossref_search_works funder filter on the ID matches, less the grant records among them, and not counting the funder's registry descendants (descendantWorksCount adds those). That filter counts every grant DOI the funder registers and this count does not. To count without grants under other filters, call crossref_search_works with filter {"funder": "<id>"} and rows: 0, then subtract from totalResults the Grant count of facets {"type-name": "*"} or the totalResults of the same call with "type": "grant" added to the filter. ${ROR_SCOPE} Returned on a funder_doi lookup; name-query rows omit it.`,
       ),
     descendantWorksCount: z
       .number()
       .optional()
       .describe(
-        "The Funder Registry record's work count across this funder and its registry descendants, less grant records: the funded-works list's total (fundedWorksTotal, with include_works) minus the grant records that list counts. Returned on a funder_doi lookup; name-query rows omit it.",
+        `The Funder Registry record's work count across this funder and its registry descendants, less grant records: the funded-works list's total (fundedWorksTotal, with include_works) minus the grant records that list counts. ${ROR_SCOPE} Returned on a funder_doi lookup; name-query rows omit it.`,
       ),
     replacedBy: z
       .array(z.string())
@@ -90,43 +117,21 @@ const FunderSchema = z
   })
   .describe('Funder record');
 
-const WorkSummarySchema = z
-  .object({
-    doi: z.string().describe('Work DOI'),
-    title: z
-      .string()
-      .optional()
-      .describe(
-        "Work title. Absent on a grant record, which deposits none — crossref_get_work returns a grant's project titles.",
-      ),
-    type: z.string().optional().describe('Work type'),
-    published: z
-      .object({
-        year: z.number().optional().describe('Year'),
-        month: z.number().optional().describe('Month'),
-      })
-      .optional()
-      .describe(
-        'Publication date — the first of published, published-print, and published-online that names one. A component Crossref records as unknown is omitted, and so is every component below it.',
-      ),
-    isReferencedByCount: z.number().optional().describe('Incoming citation count'),
-  })
-  .describe('Work summary');
-
 export const searchFundersTool = tool('crossref_search_funders', {
   title: 'Search Funders',
   description:
-    'Finds funders registered in the Crossref Funder Registry by name or funder DOI. Provide funder_doi for an exact single-funder lookup — the full DOI ("10.13039/100000001"), the bare registry ID ("100000001"), or either behind a doi: or https://doi.org/ prefix — or query for name-based search. Name-query results page with offset — the nextOffset enrichment carries the value for the following page, up to offset + rows = 100000. Set include_works to true to also return a page of the most recent works funded by the matched funder; that list pages two ways, in two orders. works_offset is the simple one: newest published first, capped ten times lower at works_offset + rows = 10000. works_cursor has no ceiling and reaches the whole funded-works list, newest registered first — ordered by the date each DOI was registered with Crossref, since Crossref does not walk a publication-date sort by cursor: pass works_cursor="*" on the first call, then chain the nextWorksCursor token from each response. The two cannot be combined, and a cursor walk always starts at the most recently registered work — it cannot resume from an offset. This list also counts works funded by the funder\'s registry descendants, which a crossref_search_works filter on {"funder": "10.13039/<id>"} does not; a funder_doi lookup returns those descendants\' registry IDs as descendants, and the funder\'s own ID OR\'d with each of them in the funder filter ({"funder": "<id>,funder:<descendant>,…"}) counts the same scope with date, type, or other filters. Both it and that filter count the grant DOIs a funder registers as funded works. Returns funder name, registry ID, country, and alternate names, plus, on a funder_doi lookup, the Funder Registry\'s own work count for the ID and the same with its descendants (descendantWorksCount), both less grant records. The Funder Registry supersedes entries, and a deprecated one answers to the same names as its successor while carrying only a fraction of its works: such a record carries replacedBy with the superseding registry ID and the response carries a notice naming it. The replacement is never followed automatically — re-run with funder_doi set to that ID to get the current entry.',
+    'Finds funders registered in the Crossref Funder Registry by name or funder DOI. Provide funder_doi for an exact single-funder lookup — the full DOI ("10.13039/100000001"), with or without a doi: or https://doi.org/ prefix, or the bare registry ID ("100000001") — or query for name-based search. Name-query results page with offset — the nextOffset enrichment carries the value for the following page, up to offset + rows = 100000. Set include_works to true to also return a page of the most recent works funded by the matched funder; that list pages two ways, in two orders. works_offset is the simple one: newest published first, capped ten times lower at works_offset + rows = 10000, and its pages can repeat or skip works that share a publication date. works_cursor has no ceiling and reaches the whole funded-works list without repeats, newest registered first — ordered by the date each DOI was registered with Crossref: pass works_cursor="*" on the first call, then chain the nextWorksCursor token from each response. The two cannot be combined, and a cursor walk always starts at the most recently registered work — it cannot resume from an offset. This list also counts works funded by the funder\'s registry descendants, which a crossref_search_works filter on {"funder": "10.13039/<id>"} does not; a funder_doi lookup returns those descendants\' registry IDs as descendants, and the funder\'s own ID OR\'d with each of them in the funder filter ({"funder": "<id>,funder:<descendant>,…"}) counts the same scope with date, type, or other filters. Both it and that filter count the grant DOIs a funder registers as funded works. Returns funder name, registry ID, country, and alternate names, plus, on a funder_doi lookup, the Funder Registry\'s own work count for the ID and the same with its descendants (descendantWorksCount), both less grant records. The Funder Registry supersedes entries, and a deprecated one answers to the same names as its successor while carrying only a fraction of its works: such a record carries replacedBy with the superseding registry ID and the response carries a notice naming it. The replacement is never followed automatically — re-run with funder_doi set to that ID to get the current entry.',
   annotations: { readOnlyHint: true, openWorldHint: true },
 
   errors: [
     ...UPSTREAM_ERROR_CONTRACT,
     INVALID_CURSOR,
     INVALID_PARAMETER,
+    REQUEST_TOO_LONG,
     {
       reason: 'funder_not_found',
       code: JsonRpcErrorCode.NotFound,
-      when: 'Funder DOI lookup returned 404 — funder is not in the Crossref Funder Registry.',
+      when: 'No funder in the Crossref Funder Registry has the ID.',
       recovery:
         'Verify the registry ID (100000001) or full funder DOI (10.13039/100000001) is correct, or use a name query instead.',
     },
@@ -164,32 +169,28 @@ export const searchFundersTool = tool('crossref_search_funders', {
     query: z
       .string()
       .optional()
-      .describe('Funder name search query, e.g. "National Science Foundation" or "Wellcome Trust"'),
+      .describe(
+        'Funder name search query, e.g. "National Science Foundation" or "Wellcome Trust". Each word matches the beginnings of words in a funder\'s name and alternate names, so "Found" also finds "Foundation", but an abbreviation may find nothing: write "National", not "Natl". Accents must match the registered name. A query that matches nothing as typed is tried again respelled (apostrophes, symbols such as "&", dotted initials), and notice names the spelling that matched. Must hold a letter or digit. Ignored when funder_doi is set.',
+      ),
     funder_doi: z
       .union([
         z.literal(''),
-        z
-          .string()
-          .regex(/^(?:(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:)?10\.13039\/)?\d+$/i, {
-            message:
-              'Funder DOI must be the bare registry ID ("100000001") or the full DOI "10.13039/" followed by digits ("10.13039/100000001"), optionally behind a doi: or https://doi.org/ prefix.',
-          })
-          .describe('Funder registry ID or funder DOI, e.g. "100000001"'),
+        funderDoiSchema().describe('Funder registry ID or funder DOI, e.g. "100000001"'),
       ])
       .optional()
       .describe(
-        'Funder DOI for exact lookup — the full DOI "10.13039/100000001" (NSF) or the bare registry ID "100000001". Supersedes query when provided.',
+        `Funder DOI for exact lookup — the full DOI "10.13039/100000001" (NSF) or the bare registry ID "100000001". ${doiFormsText()} Takes precedence over query.`,
       ),
     include_works: z
       .boolean()
       .default(false)
       .describe(
-        'When true, also return a page of works funded by the matched funder. Requires an unambiguous funder — pass funder_doi when a name query matches more than one.',
+        `When true, also return a page of works funded by the matched funder. Requires an unambiguous funder — pass funder_doi when a name query matches more than one. ${ROR_SCOPE} ${ROR_NARROWING}`,
       ),
     rows: pageSizeSchema(1, ROWS_CEILING, 10).describe(
       isClampLimitsEnabled()
         ? `Maximum funders to return for name queries, or works when include_works is true (1–${ROWS_CEILING} per call, default 10; a larger value returns ${ROWS_CEILING} and says so in notice); a funder_doi lookup without include_works returns its one funder and ignores rows.`
-        : `Maximum funders to return for name queries, or works when include_works is true (1–${ROWS_CEILING}, default 10).`,
+        : `Maximum funders to return for name queries, or works when include_works is true (1–${ROWS_CEILING}, default 10); a funder_doi lookup without include_works returns its one funder and ignores rows.`,
     ),
     offset: z
       .number()
@@ -205,23 +206,23 @@ export const searchFundersTool = tool('crossref_search_funders', {
       .min(0)
       .default(0)
       .describe(
-        'Zero-based offset into the funded-works list when include_works is true. Pass the nextWorksOffset value from the previous response to continue. Capped at works_offset + rows = 10000: a page that would pass it returns the works that fit and says so in notice, and a works_offset at or past it is refused; use works_cursor to read the whole list. Cannot be combined with works_cursor.',
+        'Zero-based offset into the funded-works list. Pass the nextWorksOffset value from the previous response to continue. Offset pages can repeat or skip works that share a publication date; use works_cursor to read the whole list. Capped at works_offset + rows = 10000: a page that would pass it returns the works that fit and says so in notice, and a works_offset at or past it is refused. Cannot be combined with works_cursor. Not used without include_works.',
       ),
     works_cursor: z
       .string()
       .optional()
       .describe(
-        'Cursor token for deep paging of the funded-works list when include_works is true. Pass "*" to start the walk at the most recently registered work, then pass the nextWorksCursor value from each response. A walk runs by the date each DOI was registered with Crossref, newest first, not by publication date — Crossref does not walk a publication-date sort by cursor. Has no offset ceiling and cannot be combined with works_offset.',
+        'Cursor token for reading the whole funded-works list, without repeats and with no offset ceiling. Pass "*" to start the walk at the most recently registered work, then pass the nextWorksCursor value from each response. A walk runs by the date each DOI was registered with Crossref, newest first, not by publication date; created on each row is that date, so it shows how far back a walk has reached. Cannot be combined with works_offset. Not used without include_works.',
       ),
   }),
 
   output: z.object({
     funders: z.array(FunderSchema).describe('Matching funder records'),
     fundedWorks: z
-      .array(WorkSummarySchema)
+      .array(WorksListRowSchema)
       .optional()
       .describe(
-        'Page of works funded by the matched funder, newest first — by publication date on an offset page, by Crossref registration date on a works_cursor page. Only present when include_works is true.',
+        `Page of works funded by the matched funder, newest first — by publication date on an offset page, by Crossref registration date on a works_cursor page. ${ROR_SCOPE} Only present when include_works is true.`,
       ),
   }),
 
@@ -238,13 +239,13 @@ export const searchFundersTool = tool('crossref_search_funders', {
       .number()
       .optional()
       .describe(
-        'Total of the matched funder\'s funded-works list when include_works is true: works funded by it or its registry descendants, grant records included — every grant DOI the funder and its descendants register counts as a funded work. A funder_doi lookup\'s descendantWorksCount is this total less those grant records. To count that scope without grants under other filters, OR the funder\'s ID with its descendants in a crossref_search_works funder filter with rows: 0, then subtract from totalResults the Grant count of facets {"type-name": "*"} or the totalResults of the same call with "type": "grant" added to the filter.',
+        `Total of the matched funder's funded-works list when include_works is true: works funded by it or its registry descendants, grant records included — every grant DOI the funder and its descendants register counts as a funded work. A funder_doi lookup's descendantWorksCount is this total less those grant records. To count that scope without grants under other filters, OR the funder's ID with its descendants in a crossref_search_works funder filter with rows: 0, then subtract from totalResults the Grant count of facets {"type-name": "*"} or the totalResults of the same call with "type": "grant" added to the filter. ${ROR_SCOPE} ${ROR_NARROWING}`,
       ),
     nextWorksOffset: z
       .number()
       .optional()
       .describe(
-        'Value to pass as works_offset on the next call for the following page of funded works. Absent when this page ends the works list, reaches the 10000-record offset ceiling, or was requested with works_cursor.',
+        'Value to pass as works_offset on the next call for the following page of funded works, which can repeat or skip works that share a publication date. Absent when this page ends the works list, reaches the 10000-record offset ceiling, or was requested with works_cursor.',
       ),
     nextWorksCursor: z
       .string()
@@ -256,11 +257,11 @@ export const searchFundersTool = tool('crossref_search_funders', {
       .string()
       .optional()
       .describe(
-        isClampLimitsEnabled()
-          ? `Guidance on a page that needs a caveat: a query nothing matched, an offset or works_offset past the end of a list that did match, a rows value above the ${ROWS_CEILING} per-call cap (naming the rows requested and applied), a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), a returned funder that the Funder Registry has deprecated in favor of another entry, a funded-works row of type grant, which carries no title (naming crossref_get_work as the call that returns it), or a query or funder_doi supplied blank with nothing else to search by, so the page lists every funder unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.`
-          : 'Guidance on a page that needs a caveat: a query nothing matched, an offset or works_offset past the end of a list that did match, a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), a returned funder that the Funder Registry has deprecated in favor of another entry, a funded-works row of type grant, which carries no title (naming crossref_get_work as the call that returns it), or a query or funder_doi supplied blank with nothing else to search by, so the page lists every funder unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.',
+        `Guidance on a page that needs a caveat: an input that was not used (works_offset or works_cursor without include_works, query beside funder_doi), a query that matched only once respelled (naming the spelling searched), a name search whose exact name is not on this first page (naming the registry ID and position of each match that has it, or that none does), a query nothing matched, an offset or works_offset past the end of a list that did match,${CLAMP_CAVEAT} a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), a returned funder that the Funder Registry has deprecated in favor of another entry, a funded-works row of type grant, which carries no title (naming crossref_get_work as the call that returns it), a later works_offset page, since offset pages can repeat or skip works (naming the route that does not), or a query or funder_doi supplied blank with nothing else to search by, so the page lists every funder unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.`,
       ),
   },
+
+  enrichmentTrailer: { notice: { render: renderNotice } },
 
   async handler(input, ctx) {
     /**
@@ -270,11 +271,52 @@ export const searchFundersTool = tool('crossref_search_funders', {
      * stand in as the works-list ID.
      */
     const query = nonBlank(input.query);
-    const funderDoi = nonBlank(input.funder_doi);
+    const givenFunderDoi = nonBlank(input.funder_doi);
+    const funderDoi =
+      givenFunderDoi &&
+      readFunderDoi(givenFunderDoi, { tool: 'crossref_search_funders', log: ctx.log });
     const onlyBlankTerms =
       query === undefined &&
       funderDoi === undefined &&
       (isBlank(input.query) || isBlank(input.funder_doi));
+    // Beside a funder_doi the query is not sent, so there is nothing to refuse.
+    if (funderDoi === undefined && query !== undefined && !canNameRecord(query)) {
+      throw ctx.fail(
+        'invalid_parameter',
+        `query "${query}" has no letter or digit, so it names no funder.`,
+        {
+          rejected: [{ type: 'query-not-valid', value: query }],
+          recovery: {
+            hint: 'Pass part of the funder name as query, or a funder_doi to look one funder up.',
+          },
+        },
+      );
+    }
+    /**
+     * A blank string is not a cursor. Form-based clients send `""` for an optional field the
+     * user never filled in, and taking that as a cursor picks the cursor path with nothing to
+     * send upstream: the request carries neither selector, Crossref answers page one with no
+     * `next-cursor`, and the response then withholds every continuation field — which this
+     * tool documents as meaning the list is exhausted. Normalized to absent so a blank falls
+     * back to offset paging instead of truncating the list to its first page.
+     */
+    const worksCursor = input.works_cursor?.trim() || undefined;
+    /**
+     * `notice` is last-wins, and a page can need more than one caveat at once — a deprecated
+     * match on a page that also stops at an offset ceiling, or a grant row on the last works page
+     * offset paging reaches. Collected and emitted as a single string so neither silently
+     * overwrites the other.
+     */
+    const notices = unusedInputNotices('funder', {
+      query,
+      id: funderDoi,
+      includeWorks: input.include_works,
+      worksOffset: input.works_offset,
+      worksCursor,
+    });
+    const flushNotices = () => {
+      if (notices.length > 0) ctx.enrich.notice(notices.join(' '));
+    };
     /**
      * Both ceilings are on offset + rows, so an offset below one still reaches the records up to
      * it with a smaller page — the one reading such a request has, applied rather than refused.
@@ -290,15 +332,6 @@ export const searchFundersTool = tool('crossref_search_funders', {
         { offset: input.offset, cap: NAME_SEARCH_OFFSET_CAP },
       );
     }
-    /**
-     * A blank string is not a cursor. Form-based clients send `""` for an optional field the
-     * user never filled in, and taking that as a cursor picks the cursor path with nothing to
-     * send upstream: the request carries neither selector, Crossref answers page one with no
-     * `next-cursor`, and the response then withholds every continuation field — which this
-     * tool documents as meaning the list is exhausted. Normalized to absent so a blank falls
-     * back to offset paging instead of truncating the list to its first page.
-     */
-    const worksCursor = input.works_cursor?.trim() || undefined;
     /**
      * The guard keys on whether an offset would actually be spent, not on whether the field
      * arrived: `works_offset` carries a schema default of 0, so an omitted field and an
@@ -350,9 +383,12 @@ export const searchFundersTool = tool('crossref_search_funders', {
           rowsClamp,
         )
       : { rows: rowsClamp.value };
+    // A page its window cut names the clamp in that sentence.
+    const clampNotice = listWindow.cut ? undefined : rowsClamp.notice;
 
     ctx.log.info('Searching funders', { query, funderDoi, offset: input.offset });
     const svc = getCrossrefService();
+    const scope = { deadline: svc.openCall() };
 
     const funderOpts: FundersSearchOptions = {
       rows: listWindow.rows,
@@ -363,7 +399,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
 
     let fundersResult: ListSearchResult<RawCrossrefFunder>;
     try {
-      fundersResult = await svc.searchFunders(funderOpts, ctx);
+      fundersResult = await svc.searchFunders(funderOpts, ctx, scope);
     } catch (err) {
       if (funderDoi && err instanceof McpError && err.code === -32001) {
         throw ctx.fail('funder_not_found', `No funder found for DOI: ${funderDoi}`, { funderDoi });
@@ -409,54 +445,23 @@ export const searchFundersTool = tool('crossref_search_funders', {
       ...(listContinuation.kind === 'next' && { nextOffset: listContinuation.offset }),
     };
 
-    /**
-     * `notice` is last-wins, and a page can need more than one caveat at once — a deprecated
-     * match on a page that also stops at an offset ceiling, or a grant row on the last works page
-     * offset paging reaches. Collected and emitted as a single string so neither silently
-     * overwrites the other.
-     */
-    const notices: string[] = [];
-    const flushNotices = () => {
-      if (notices.length > 0) ctx.enrich.notice(notices.join(' '));
-    };
-
-    if (onlyBlankTerms) {
-      notices.push(
-        `Every search term supplied was blank, so none was sent — this page is an unfiltered listing of every funder in the Funder Registry (${fundersTotal} records), not a match. Supply a non-blank query or funder_doi to search.`,
-      );
-    }
+    notices.push(...nameSearchNotices('funder', query, fundersResult));
+    if (onlyBlankTerms) notices.push(unfilteredNotice('funder', fundersTotal));
     const deprecation = deprecationNotice(funders);
     if (deprecation) notices.push(deprecation);
-    /**
-     * A missing nextOffset at the ceiling would be indistinguishable from the end of the list,
-     * so a page that reaches it says so — in the cut sentence when the window cut this page,
-     * otherwise on its own.
-     */
-    let clampDisclosed = false;
-    const listRoute = `Narrow the query to bring the rest into reach.`;
-    if (listWindow.cut) {
-      if (rowsClamp.notice) clampDisclosed = true;
-      notices.push(
-        listContinuation.kind === 'ceiling'
-          ? `${listWindow.cut} — the last funder page reachable by offset, and ${fundersTotal} funders matched. ${listRoute}`
-          : `${listWindow.cut}.`,
-      );
-    } else if (listContinuation.kind === 'ceiling') {
-      notices.push(
-        `This is the last funder page reachable by offset — Crossref caps offset + rows at ${NAME_SEARCH_OFFSET_CAP} on funder search and ${fundersTotal} funders matched. ${listRoute}`,
-      );
-    }
+    const windowNotice = listWindowNotice('funder', listWindow, listContinuation, fundersTotal);
+    if (windowNotice) notices.push(windowNotice);
 
     if (!input.include_works || funders.length === 0) {
       ctx.enrich(listEnrichment);
-      if (rowsClamp.notice && !clampDisclosed) notices.push(rowsClamp.notice);
+      if (clampNotice) notices.push(clampNotice);
       // An empty page has two causes a caller reading only content[] cannot otherwise tell
       // apart: nothing matched, or the offset ran off the end of a list that did match.
       if (funders.length === 0) {
         notices.push(
           fundersTotal > 0
-            ? `Offset ${input.offset} is past the end of this result list — ${fundersTotal} ${fundersTotal === 1 ? 'funder' : 'funders'} matched. Request an offset below ${fundersTotal}.`
-            : 'No funders matched the query. Try a name-based query or verify the funder DOI is a registry ID like "100000001" or "10.13039/100000001".',
+            ? pastEndNotice('funder', input.offset, fundersTotal)
+            : noMatchNotice('funder', fundersResult),
         );
       }
       flushNotices();
@@ -467,32 +472,17 @@ export const searchFundersTool = tool('crossref_search_funders', {
     // works carry no funder attribution of their own, so a caller reading the response would
     // have no way to tell which funder they belong to. The test is the upstream match count,
     // not this page's length: a page holding one of many matches (rows=1, or the tail of a
-    // list) identifies no funder the caller chose. Each candidate's registry ID is named in
-    // both the message and the error data so re-running needs no probe call.
+    // list) identifies no funder the caller chose.
     if (!funderDoi && fundersTotal > 1) {
-      const candidates = rawFunders.map((f, i) => ({
-        name: funders[i]?.name ?? '(unnamed)',
-        ...(f.id !== undefined && { id: f.id }),
-      }));
-      const listed = candidates.map((c) => `"${c.name}" (${c.id ?? 'no registry ID'})`).join(', ');
-      // The candidate list is one page of the matches; saying "matched N" with N as the page
-      // length would understate the choice and hide that the wanted funder may not be listed.
-      const partial = candidates.length < fundersTotal;
-      throw ctx.fail(
-        'ambiguous_funder',
-        `include_works requires an unambiguous funder. The query matched ${fundersTotal} funders` +
-          `${partial ? `; this page lists ${candidates.length}` : ''}: ${listed}. ` +
-          `Re-run with funder_doi set to one of those registry IDs` +
-          `${partial ? ', or narrow the query if the funder you want is not among them,' : ''} to fetch its funded works.`,
-        { candidates, matchedTotal: fundersTotal },
-      );
+      const { message, data } = ambiguousMatch('funder', query, fundersResult);
+      throw ctx.fail('ambiguous_funder', message, data);
     }
 
     const firstFunder = rawFunders[0];
     const funderId = firstFunder?.id ?? funderDoi;
     if (!funderId) {
       ctx.enrich(listEnrichment);
-      if (rowsClamp.notice && !clampDisclosed) notices.push(rowsClamp.notice);
+      if (clampNotice) notices.push(clampNotice);
       flushNotices();
       return { funders };
     }
@@ -503,77 +493,25 @@ export const searchFundersTool = tool('crossref_search_funders', {
         ? { rows: worksWindow.rows, cursor: worksCursor }
         : { rows: worksWindow.rows, offset: input.works_offset },
       ctx,
+      scope,
     );
-    const fundedWorks = worksResult.items.map((raw) => {
-      const published = resolveWorkSummaryDate(raw);
-      return {
-        doi: raw.DOI,
-        ...(raw.title?.[0] !== undefined && { title: normalizeMarkupText(raw.title[0]) }),
-        ...(raw.type != null && { type: raw.type }),
-        ...(published !== undefined && {
-          published: { year: published.year, month: published.month },
-        }),
-        ...(raw['is-referenced-by-count'] !== undefined && {
-          isReferencedByCount: raw['is-referenced-by-count'],
-        }),
-      };
+    const page = readWorksPage(
+      'funder',
+      worksResult,
+      { cursor: worksCursor, offset: input.works_offset, window: worksWindow },
+      clampNotice,
+    );
+    ctx.enrich({
+      ...listEnrichment,
+      fundedWorksTotal: worksResult.totalResults,
+      ...page.continuation,
     });
-
-    if (worksCursor !== undefined) {
-      const restart = cursorNotice(worksCursor);
-      if (restart) notices.push(restart);
-      if (rowsClamp.notice && !clampDisclosed) notices.push(rowsClamp.notice);
-      // A cursor walk has no offset ceiling and no offset position, so neither
-      // nextWorksOffset nor the ceiling notice applies. Any token an empty page carries is
-      // withheld — Crossref's last partial page still carries one, and a token has come back
-      // on the empty page past it before — so "no continuation field means the list is
-      // exhausted" holds on the cursor path whatever upstream sends there.
-      ctx.enrich({
-        ...listEnrichment,
-        fundedWorksTotal: worksResult.totalResults,
-        ...(fundedWorks.length > 0 &&
-          worksResult.nextCursor !== undefined && { nextWorksCursor: worksResult.nextCursor }),
-      });
-    } else {
-      const worksContinuation = nextPageOffset({
-        offset: input.works_offset,
-        returned: fundedWorks.length,
-        total: worksResult.totalResults,
-        cap: WORKS_OFFSET_CAP,
-      });
-
-      ctx.enrich({
-        ...listEnrichment,
-        fundedWorksTotal: worksResult.totalResults,
-        ...(worksContinuation.kind === 'next' && { nextWorksOffset: worksContinuation.offset }),
-      });
-      const worksRoute = `Re-run with works_cursor="*" and chain nextWorksCursor to read the whole list; the walk restarts at the most recently registered work and runs by registration date, not publication date.`;
-      if (worksWindow.cut) {
-        if (rowsClamp.notice) clampDisclosed = true;
-        notices.push(
-          worksContinuation.kind === 'ceiling'
-            ? `${worksWindow.cut} — the last works page reachable by works_offset, and ${worksResult.totalResults} works exist. ${worksRoute}`
-            : `${worksWindow.cut}.`,
-        );
-      } else if (rowsClamp.notice && !clampDisclosed) {
-        notices.push(rowsClamp.notice);
-      }
-      const overshoot = worksOffsetOvershoot(
-        input.works_offset,
-        fundedWorks.length,
-        worksResult.totalResults,
-      );
-      if (overshoot) {
-        notices.push(overshoot);
-      } else if (!worksWindow.cut && worksContinuation.kind === 'ceiling') {
-        notices.push(
-          `This is the last works page reachable by works_offset — Crossref caps works_offset + rows at ${WORKS_OFFSET_CAP} on a funded-works list and ${worksResult.totalResults} works exist. ${worksRoute}`,
-        );
-      }
-    }
+    const fundedWorks = worksResult.items.map(projectWorksListRow);
+    notices.push(...page.notices);
     // WORKS_LIST_SELECT always selects `type` and `title`, so an untitled grant row is one that
     // deposited no title, not one whose title went unrequested.
     if (hasUntitledGrant(fundedWorks)) notices.push(GRANT_TITLE_NOTICE);
+    if (page.offsetWalkNotice) notices.push(page.offsetWalkNotice);
     flushNotices();
 
     return {
@@ -608,38 +546,13 @@ export const searchFundersTool = tool('crossref_search_funders', {
         lines.push(`**Descendants (${f.descendants.length}):** ${f.descendants.join(', ')}`);
       lines.push('');
     }
-
-    if (result.fundedWorks?.length) {
-      lines.push(`### Funded works`);
-      for (const w of result.fundedWorks) {
-        const date = w.published?.year !== undefined ? ` (${formatDateParts(w.published)})` : '';
-        const cited =
-          w.isReferencedByCount !== undefined ? ` | Cited: ${w.isReferencedByCount}` : '';
-        lines.push(`- **${w.title ? mdText(w.title) : w.doi}**${date}${cited}`);
-        lines.push(`  DOI: ${w.doi}${w.type ? ` | Type: ${w.type}` : ''}`);
-      }
-    }
+    lines.push(...worksListLines('Funded works', result.fundedWorks));
 
     return [{ type: 'text', text: lines.join('\n') }];
   },
 });
 
 // --- Helpers ---
-
-/**
- * Notice text for an empty funded-works page that a `works_offset` ran off the end of, or
- * undefined when the offset did not cause the empty page. The funder record still renders on
- * such a page, so without this an overshoot reads as a funder with no funded works;
- * `fundedWorksTotal` alone does not say the offset was the problem.
- */
-function worksOffsetOvershoot(offset: number, returned: number, total: number): string | undefined {
-  if (returned > 0 || offset === 0 || offset < total) return;
-  const funded =
-    total === 0
-      ? 'no works in Crossref are registered against this funder'
-      : `${total} ${total === 1 ? 'work is' : 'works are'} registered against this funder. Request a works_offset below ${total}`;
-  return `works_offset ${offset} is past the end of this funded-works list — ${funded}.`;
-}
 
 /**
  * Notice text for deprecated funder records on a page, or undefined when there are none.

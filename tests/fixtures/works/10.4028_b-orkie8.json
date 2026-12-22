@@ -1,0 +1,81 @@
+{
+  "status": "ok",
+  "message-type": "work",
+  "message-version": "1.0.0",
+  "message": {
+    "indexed": {
+      "date-parts": [[2024, 9, 13]],
+      "date-time": "2024-09-13T14:39:59Z",
+      "timestamp": 1726238399039
+    },
+    "reference-count": 0,
+    "publisher": "Trans Tech Publications Ltd",
+    "isbn-type": [
+      {
+        "type": "electronic",
+        "value": "9783035734560"
+      }
+    ],
+    "content-domain": {
+      "domain": [],
+      "crossmark-restriction": false
+    },
+    "short-container-title": [],
+    "DOI": "10.4028/b-orkie8",
+    "type": "book",
+    "created": {
+      "date-parts": [[2023, 11, 23]],
+      "date-time": "2023-11-23T16:53:01Z",
+      "timestamp": 1700758381000
+    },
+    "source": "Crossref",
+    "is-referenced-by-count": 0,
+    "title": ["Journal of Nano Research Vol. 53"],
+    "prefix": "10.4028",
+    "author": [
+      {
+        "given": "Efstathios I.",
+        "family": "Meletis",
+        "sequence": "first",
+        "affiliation": [],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      }
+    ],
+    "member": "2457",
+    "published-online": {
+      "date-parts": [[2018, 6, 4]]
+    },
+    "container-title": ["Journal of Nano Research"],
+    "original-title": [],
+    "language": "en",
+    "deposited": {
+      "date-parts": [[2023, 11, 23]],
+      "date-time": "2023-11-23T16:53:05Z",
+      "timestamp": 1700758385000
+    },
+    "score": 1,
+    "resource": {
+      "primary": {
+        "URL": "https://www.scientific.net/book/journal-of-nano-research-vol-53/978-3-0357-3456-0"
+      }
+    },
+    "subtitle": [""],
+    "short-title": [],
+    "issued": {
+      "date-parts": [[2018, 6, 4]]
+    },
+    "ISBN": ["9783035734560"],
+    "references-count": 0,
+    "URL": "https://doi.org/10.4028/b-orkie8",
+    "relation": {},
+    "subject": [],
+    "published": {
+      "date-parts": [[2018, 6, 4]]
+    }
+  }
+}

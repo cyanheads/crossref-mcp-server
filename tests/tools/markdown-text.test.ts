@@ -4,7 +4,6 @@
  * @module tests/tools/markdown-text.test
  */
 
-import { HtmlRenderer, Parser } from 'commonmark';
 import { describe, expect, it } from 'vitest';
 import {
   mdText,
@@ -12,7 +11,7 @@ import {
   mdTextInHeading,
   mdTextInListItem,
 } from '@/mcp-server/tools/markdown-text.js';
-import { renderedText } from '../helpers/content.js';
+import { commonmark, renderedText } from '../helpers/content.js';
 import { expectLinearScaling, repeatTo } from '../helpers/scaling.js';
 
 /**
@@ -109,13 +108,12 @@ describe('mdText', () => {
 
   /** Checked with the CommonMark reference renderer rather than by the shape of the escape. */
   it('keeps every underscore a CommonMark reader would otherwise consume', () => {
-    const render = (markdown: string) => new HtmlRenderer().render(new Parser().parse(markdown));
     const tex = '\\sqrt {m}\\in \\mathbb {Q} _{5}\\setminus \\mathbb {Q}, and \\mathbb {Q}_{p}';
 
-    expect(render(tex)).toContain('<em>');
-    expect(render(mdText(tex))).toBe(`<p>${tex}</p>\n`);
-    expect(render(mdText('the TP53_HUMAN entry'))).toBe('<p>the TP53_HUMAN entry</p>\n');
-    expect(render(mdText('a _title_ here'))).toBe('<p>a _title_ here</p>\n');
+    expect(commonmark(tex)).toContain('<em>');
+    expect(commonmark(mdText(tex))).toBe(`<p>${tex}</p>\n`);
+    expect(commonmark(mdText('the TP53_HUMAN entry'))).toBe('<p>the TP53_HUMAN entry</p>\n');
+    expect(commonmark(mdText('a _title_ here'))).toBe('<p>a _title_ here</p>\n');
   });
 
   /**
@@ -155,9 +153,7 @@ describe('mdText', () => {
     expect(renderedText(`**Publisher:** ${mdText('Foo\\\\')}\n**Journal:** Bar`)).toBe(
       'Publisher: Foo\\\\\nJournal: Bar\n',
     );
-    expect(new HtmlRenderer().render(new Parser().parse(`*${mdText('Foo\\')}*`))).toBe(
-      '<p><em>Foo\\</em></p>\n',
-    );
+    expect(commonmark(`*${mdText('Foo\\')}*`)).toBe('<p><em>Foo\\</em></p>\n');
   });
 
   /**

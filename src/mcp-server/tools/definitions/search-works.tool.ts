@@ -5,16 +5,13 @@
  * otherwise walks in registration order. A cursor walk ends on the first empty page — any token that page carries is withheld
  * rather than relayed, and every empty page carries a notice naming which of its three causes
  * applies; `format()` renders nothing for such a page unless it carries facets, so that notice
- * leads `content[]`. Each work's author list is capped per work by authorLimit, with authorCount
- * carrying the full deposited total and crossref_get_work as the route to the authors a cap left
- * out. Update links (`updatedBy`, `updateTo`) share their shape and line with crossref_get_work,
- * and so do funders, licenses, and full-text links, which a page carries only when `fields` names
- * them; each work's funders are cut at 25 the way its authors are cut at authorLimit, with
- * funderCount the deposited total. `fields` accepts only the select names the summary projects,
- * and decides how far `rows` is capped: 200 under a selection naming funder, license, or link;
- * otherwise 500 under one naming abstract or author; otherwise Crossref's full page. `facets`
- * returns value counts over the whole match set, and `rows: 0` returns those counts and the total
- * alone, on a page that is empty by request. A blank optional input is read as omitted.
+ * leads `content[]`. The row itself — its schema, projection, and Markdown — is in
+ * `search-works-summary.ts`, and the names `fields` takes, with the `rows` cap a selection gets,
+ * in `search-works-fields.ts`. Each work's author and editor lists are cut at authorLimit and its
+ * funder list at funderLimit, a cut list is disclosed in `notice`, and crossref_get_work is the
+ * route to the entries it left out. `facets` returns value counts over the whole match set, and `rows: 0`
+ * returns those counts and the total alone, on a page that is empty by request. A blank optional
+ * input is read as omitted.
  * @module mcp-server/tools/definitions/search-works.tool
  */
 
@@ -23,129 +20,53 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { isBlank, nonBlank } from '@/mcp-server/tools/blank-input.js';
 import { cursorNotice } from '@/mcp-server/tools/cursor-notice.js';
 import { GRANT_TITLE_NOTICE, hasUntitledGrant } from '@/mcp-server/tools/grant-rows.js';
-import { mdText, mdTextInHeading, mdTextInListItem } from '@/mcp-server/tools/markdown-text.js';
+import { mdTextInListItem } from '@/mcp-server/tools/markdown-text.js';
 import {
+  type ClampedPageSize,
   clampPageSize,
   fitWindow,
   isClampLimitsEnabled,
   pageSizeSchema,
   ROWS_CEILING,
   SEARCH_WORKS_AUTHOR_LIMIT_CAP,
-  SEARCH_WORKS_OPT_IN_ROWS_CAP,
+  SEARCH_WORKS_FUNDER_LIMIT_CAP,
   SEARCH_WORKS_ROWS_CAP,
 } from '@/mcp-server/tools/page-size.js';
 import {
-  approvedFields,
-  approvedLine,
-  eventFields,
-  eventLine,
-  projectApproved,
-  projectEvent,
-} from '@/mcp-server/tools/work-dates.js';
+  FIELD_OUTPUTS,
+  FREE_TEXT_FIELDS,
+  listOf,
+  OPT_IN_HOLDINGS,
+  OPT_IN_SELECTION,
+  resolveSelection,
+  SELECTABLE_FIELDS,
+  type SelectName,
+} from '@/mcp-server/tools/search-works-fields.js';
 import {
-  FunderSchema,
-  funderSection,
-  LicenseSchema,
-  LinkSchema,
-  licenseSection,
-  linkSection,
-  normalizeFunder,
-  projectLicenses,
-  projectLinks,
-} from '@/mcp-server/tools/work-funders-licenses-links.js';
-import { locatorFields, locatorLine, projectLocators } from '@/mcp-server/tools/work-locators.js';
-import { projectUpdates, updateFields, updateSections } from '@/mcp-server/tools/work-updates.js';
-import {
-  getCrossrefService,
-  type WorksSearchOptions,
-} from '@/services/crossref/crossref-service.js';
-import { formatDateParts, resolveWorkSummaryDate } from '@/services/crossref/date-parts.js';
-import {
-  normalizeAbstract,
-  normalizeMarkupText,
-  normalizeText,
-} from '@/services/crossref/markup-text.js';
+  projectWorkSummary,
+  WorkSummarySchema,
+  workSummaryLines,
+} from '@/mcp-server/tools/search-works-summary.js';
+import { getCrossrefService } from '@/services/crossref/crossref-service.js';
 import {
   INVALID_CURSOR,
   INVALID_PARAMETER,
   PAGE_TOO_LARGE,
+  REQUEST_TOO_LONG,
   SORT_CURSOR_CONFLICT,
   UNKNOWN_FILTER,
   UPSTREAM_ERROR_CONTRACT,
 } from '@/services/crossref/upstream-errors.js';
+import { exactTitleNotice } from '@/services/crossref/works-filter.js';
+import type { WorksSearchOptions } from '@/services/crossref/works-query.js';
 
 /** Offset ceiling enforced by Crossref before cursor paging is required. */
 const OFFSET_CAP = 10_000;
 
-/**
- * The selection a page carries when `fields` names none: every name the summary projects but the
- * opt-in ones below. A raw key the projection starts reading joins this list or that one in the
- * same change — absent from both, the key reads as absent on every record.
- */
-const DEFAULT_FIELDS = [
-  'DOI',
-  'title',
-  'type',
-  'author',
-  'published',
-  'published-print',
-  'published-online',
-  'approved',
-  'container-title',
-  'event',
-  'publisher',
-  'member',
-  'is-referenced-by-count',
-  'references-count',
-  'score',
-  'abstract',
-  'volume',
-  'issue',
-  'page',
-  'article-number',
-  'ISSN',
-  'updated-by',
-  'update-to',
-] as const;
-
-/**
- * Names a page carries only when `fields` names them. Each is a list a record can deposit by the
- * hundred — a collaboration paper's funders, a publisher's license and link entries — so a page
- * that never asked for them keeps the size and the `rows` cap it has always had.
- */
-const OPT_IN_FIELDS = ['funder', 'license', 'link'] as const;
-
-/**
- * The `select=` names the work summary projects, and so the only names `fields` accepts. Crossref
- * lists 59 select names on `/works`; a name outside this set would be fetched and then dropped by
- * the projection, which no response surface could report.
- */
-const SELECTABLE_FIELDS = [...DEFAULT_FIELDS, ...OPT_IN_FIELDS] as const;
-
-type SelectName = (typeof SELECTABLE_FIELDS)[number];
-
-/** Resolves the effective field selection and active `rows` cap tier. */
-function resolveSearchWorksRowsTier(fields: readonly SelectName[] | undefined): {
-  effective: readonly SelectName[];
-  optIn: boolean;
-  heavy: boolean;
-  cap: number;
-} {
-  const effective: readonly SelectName[] = fields?.length ? fields : DEFAULT_FIELDS;
-  const optIn = OPT_IN_FIELDS.some((name) => effective.includes(name));
-  const heavy = effective.includes('abstract') || effective.includes('author');
-  const cap = optIn ? SEARCH_WORKS_OPT_IN_ROWS_CAP : heavy ? SEARCH_WORKS_ROWS_CAP : ROWS_CEILING;
-  return { effective, optIn, heavy, cap };
-}
-
 const clampLimits = isClampLimitsEnabled();
 
-/**
- * The most funders a work summary carries. A collaboration paper deposits hundreds
- * (`10.1103/physrevd.107.l091102`: 381, 34 KB of `structuredContent` on their own), so the summary
- * carries the first 25 and funderCount the deposited total, as it carries authors and authorCount.
- */
-const FUNDER_LIMIT = 25;
+/** The names that hold a page to the lower `rows` cap, as a caller reads them. */
+const FREE_TEXT = listOf(FREE_TEXT_FIELDS, 'or');
 
 /** The facet names Crossref lists for `/works`, in its order; an unlisted name is a 400. */
 const FACET_NAMES = [
@@ -178,112 +99,38 @@ const FACET_NAMES = [
  */
 const FACET_VALUE_CEILING = 1000;
 
-/** `name`, `name and other`, `a, b, and c`. */
-function listOf(names: readonly string[]): string {
-  if (names.length < 3) return names.join(' and ');
-  return `${names.slice(0, -1).join(', ')}, and ${names.at(-1)}`;
-}
+/**
+ * The lists each work is cut on, in the order a page names them. `noun` names the output pair too
+ * (`authors` and `authorCount`), `cap` is the most `limitName` applies, and `route` is how
+ * crossref_get_work returns the rest: `to page` a list it pages, `for` one it returns whole.
+ */
+const CUT_LISTS = [
+  {
+    noun: 'author',
+    limitName: 'authorLimit',
+    cap: SEARCH_WORKS_AUTHOR_LIMIT_CAP,
+    route: 'to page',
+  },
+  { noun: 'editor', limitName: 'authorLimit', cap: SEARCH_WORKS_AUTHOR_LIMIT_CAP, route: 'for' },
+  { noun: 'funder', limitName: 'funderLimit', cap: SEARCH_WORKS_FUNDER_LIMIT_CAP, route: 'for' },
+] as const;
 
-const WorkSummarySchema = z
-  .object({
-    doi: z.string().describe('Canonical DOI'),
-    title: z
-      .string()
-      .optional()
-      .describe(
-        'Work title. A grant deposits none: its project titles sit in a field a works list cannot select, and crossref_get_work returns them.',
-      ),
-    type: z.string().optional().describe('Work type'),
-    authors: z
-      .array(
-        z
-          .object({
-            given: z.string().optional().describe('Given name'),
-            family: z.string().optional().describe('Family name'),
-            name: z.string().optional().describe('Name when no given/family split is available'),
-          })
-          .describe('Author'),
-      )
-      .optional()
-      .describe(
-        'Author list for this work, capped at authorLimit. Omitted when the record deposits no author field.',
-      ),
-    authorCount: z
-      .number()
-      .optional()
-      .describe(
-        'Total number of authors deposited for this work, before the authorLimit cap. Greater than the length of authors when the cap cut the list; pass the doi of this work to crossref_get_work to page the whole list.',
-      ),
-    published: z
-      .object({
-        year: z.number().optional().describe('Year'),
-        month: z.number().optional().describe('Month'),
-        day: z.number().optional().describe('Day'),
-      })
-      .optional()
-      .describe(
-        'Publication date — the first of published, published-print, and published-online that names one. A component Crossref records as unknown is omitted, and so is every component below it.',
-      ),
-    ...approvedFields,
-    containerTitle: z
-      .string()
-      .optional()
-      .describe('Journal or container name — the first entry of containerTitles'),
-    containerTitles: z
-      .array(z.string())
-      .optional()
-      .describe(
-        'Every container title the record deposits, in deposited order. A book chapter or proceedings paper often deposits two: the series, then the book or volume. Omitted when the record deposits none.',
-      ),
-    ...locatorFields,
-    ...eventFields,
-    issn: z.array(z.string()).optional().describe('ISSN(s) of the containing journal'),
-    publisher: z.string().optional().describe('Publisher name'),
-    memberId: z
-      .number()
-      .optional()
-      .describe(
-        "Crossref member ID of the publisher that holds this DOI now — pass to crossref_get_member for its record. The DOI's prefix names the member that registered the prefix, which for a transferred title is a former publisher. Omitted when the record deposits no member.",
-      ),
-    ...updateFields,
-    isReferencedByCount: z.number().optional().describe('Incoming citation count'),
-    referencesCount: z
-      .number()
-      .optional()
-      .describe('Number of outgoing references (works cited by this paper)'),
-    score: z.number().optional().describe('Relevance score assigned by Crossref'),
-    abstract: z
-      .string()
-      .optional()
-      .describe(
-        'Abstract when present in the indexed record — the text of the publisher’s JATS deposit, with markup removed and character references decoded; each section heading of a structured abstract is followed by a colon ("Objectives: …") unless it already ends in a period, colon, question mark, or exclamation mark, a heading whose section holds no text (a figure-only "Graphical Abstract") is dropped, the "Abstract" heading a deposit opens with is dropped, and the items of one list are joined by "; " unless an item already ends in a period, comma, semicolon, colon, question mark, or exclamation mark; numeric JATS superscripts retain caret notation (10^{16}, GeV^2), a link keeps its tag only where its href holds an address the text it wraps does not already carry, and each formula appears once — MathML as the TeX annotation it carries, otherwise written out linearly (x_i, A^{−1}, √(m), (a+b)/c), and TeX deposited beside MathML in whichever notation comes first. Omitted when the deposit holds no text.',
-      ),
-    funders: z
-      .array(FunderSchema)
-      .optional()
-      .describe(
-        `Funding acknowledgements, in deposited order, capped at the first ${FUNDER_LIMIT}. Present only when fields names funder, and omitted when the record deposits none.`,
-      ),
-    funderCount: z
-      .number()
-      .optional()
-      .describe(
-        `Total number of funding acknowledgements deposited for this work, before the ${FUNDER_LIMIT}-funder cap. Greater than the length of funders when the cap cut the list; pass the doi of this work to crossref_get_work for the whole list.`,
-      ),
-    licenses: z
-      .array(LicenseSchema)
-      .optional()
-      .describe(
-        'License terms, in deposited order. Present only when fields names license, and omitted when the record deposits none.',
-      ),
-    links: z
-      .array(LinkSchema)
-      .optional()
-      .describe(
-        'Registered full-text links, in deposited order. Present only when fields names link, and omitted when the record deposits none.',
-      ),
-  })
-  .describe('Work summary');
+/**
+ * The page-level disclosure of a per-work cap. The count on each work says which lists were
+ * shortened and by how much; this says a cut happened at all, on both result surfaces, without
+ * enumerating DOIs a caller can already read off the works array. Raising the limit is advice
+ * only below its cap: at it, a larger value clamps back.
+ */
+function cutListNotice(
+  { noun, limitName, cap, route }: (typeof CUT_LISTS)[number],
+  { limit, cutWorks, returned }: { limit: number; cutWorks: number; returned: number },
+): string {
+  const widen =
+    limit < cap
+      ? `, or raise ${limitName} to widen the cap here`
+      : ` — ${cap} is the most ${limitName} applies, so a larger value widens nothing here`;
+  return `${noun.charAt(0).toUpperCase()}${noun.slice(1)} lists were capped at ${limit} per work — ${cutWorks} of the ${returned} ${returned === 1 ? 'work' : 'works'} on this page ${cutWorks === 1 ? 'carries' : 'carry'} more ${noun}s than are shown. Each work reports its full deposited total as ${noun}Count; call crossref_get_work with that work doi ${route} its whole ${noun} list${widen}.`;
+}
 
 const searchWorksBaseInput = z.object({
   query: z
@@ -312,18 +159,16 @@ const searchWorksBaseInput = z.object({
     .record(z.string(), z.string())
     .optional()
     .describe(
-      'Structured filter object using Crossref hyphen-separated keys. All values must be strings. Boolean flag keys (has-abstract, has-references, has-full-text) require string values "true" or "false". Dissertations, and most standards, deposit their date as an approval date rather than a publication date, which the pub-date filters (from-pub-date, until-pub-date) do not read — bound them by date with from-approved-date and until-approved-date. An aliased DOI matches no row in a doi filter; crossref_get_work resolves it to its prime record. Example: {"type":"journal-article","has-abstract":"true","from-pub-date":"2023-01-01"}',
+      'Structured filter object using Crossref hyphen-separated keys, e.g. {"type":"journal-article","has-abstract":"true","from-pub-date":"2023-01-01"}. All values must be strings; boolean flag keys (has-abstract, has-references, has-full-text) take "true" or "false". A comma ends a value and starts the next filter, so no value can contain one; to match either of two values, repeat the key right after the comma: {"type":"journal-article,type:book"}. One call holds 100 DOIs in a doi filter, or 70 in the long 10.1002/(sici)… form. An aliased DOI matches no row in a doi filter; crossref_get_work resolves it to its prime record. container-title and group-title match the whole title exactly, letter case included; for a journal title matched loosely, filter on issn or pass queryContainerTitle. funder matches only works that name the funder by its Funder Registry ID. A work that names it by ROR alone is found with ror-id and the ROR of the organization, which crossref_get_work returns in funders[].ror; ror-id also matches author affiliations, so its total is not a funding count, and adding has-funder-ror-id "true" narrows it without separating the two. A from-…-date or until-…-date bound takes a date or a UTC time (2025-06-01T10:00:00Z, the form created and deposited come back in). Dissertations, and most standards, deposit their date as an approval date rather than a publication date, which the pub-date filters (from-pub-date, until-pub-date) do not read — bound them by date with from-approved-date and until-approved-date.',
     ),
   fields: z
     .array(z.enum(SELECTABLE_FIELDS).describe('Crossref select name'))
     .optional()
     .describe(
-      `Fields to return (reduces payload). Names are case-sensitive, and each fills one output field: DOI → doi, title → title, type → type, author → authors and authorCount, published / published-print / published-online → published, approved → approved, container-title → containerTitle and containerTitles, event → event, publisher → publisher, member → memberId, is-referenced-by-count → isReferencedByCount, references-count → referencesCount, score → score, abstract → abstract, volume → volume, issue → issue, page → page, article-number → articleNumber, ISSN → issn, updated-by → updatedBy, update-to → updateTo, funder → funders and funderCount, license → licenses, link → links. Omitted or empty, every name but funder, license, and link is selected; those three are returned only when named here. A work's funders are capped at the first ${FUNDER_LIMIT}, with funderCount the deposited total. A grant record carries no funders: its funder sits under its project, a field a works list cannot select. A selected field absent from a work means the record does not deposit it. DOI is always returned whether or not it is listed here, so every result stays resolvable by crossref_get_work, which also returns a work's whole funder list and the fields this list does not cover (references, relations, and the rest of the record).`,
+      `Fields to return (reduces payload). Names are case-sensitive, and each fills one output field: ${FIELD_OUTPUTS}. Omitted or empty, every name but ${listOf(OPT_IN_SELECTION)} is selected; those are returned only when named here. A work's funders are capped at funderLimit, with funderCount the deposited total. A grant record carries no funders: its funder sits under its project, a field a works list cannot select. A selected field absent from a work means the record deposits none or a blank one, or, for original-title, one that repeats title. DOI is always returned whether or not it is listed here, so every result stays resolvable by crossref_get_work, which also returns the fields this list does not cover (institutions, grant projects, peer-review details, and the rest of the record).`,
     ),
   rows: pageSizeSchema(0, ROWS_CEILING, 20).describe(
-    clampLimits
-      ? `Number of results to return per page (default 20): 0–${SEARCH_WORKS_ROWS_CAP} per call when fields names abstract or author, or is omitted or empty, which selects every field but funder, license, and link; 0–${SEARCH_WORKS_OPT_IN_ROWS_CAP} when fields names funder, license, or link, whatever else it names; 0–${ROWS_CEILING} when fields names none of those five. A value above ${SEARCH_WORKS_ROWS_CAP} under the first kind of selection returns ${SEARCH_WORKS_ROWS_CAP} and says so in notice, one above ${SEARCH_WORKS_OPT_IN_ROWS_CAP} under the second returns ${SEARCH_WORKS_OPT_IN_ROWS_CAP}, and one above ${ROWS_CEILING} under the third returns ${ROWS_CEILING} the same way — on an offset page the notice also names the offset that continues after the records returned. 0 returns no works, only totalResults and any facets, and does not advance a cursor walk.`
-      : `Number of results to return per page (default 20): 0–${SEARCH_WORKS_ROWS_CAP} per call when fields names abstract or author, or is omitted or empty, which selects every field but funder, license, and link; 0–${SEARCH_WORKS_OPT_IN_ROWS_CAP} when fields names funder, license, or link, whatever else it names; 0–${ROWS_CEILING} when fields names none of those five. Values above the active cap are rejected. 0 returns no works, only totalResults and any facets, and does not advance a cursor walk.`,
+    `Number of results to return per page (default 20): 0–${SEARCH_WORKS_ROWS_CAP} per call when fields names ${FREE_TEXT}, or is omitted or empty, which selects abstract; 0–${ROWS_CEILING} for every other selection. ${clampLimits ? `A value above ${SEARCH_WORKS_ROWS_CAP} under the first kind of selection returns ${SEARCH_WORKS_ROWS_CAP} and says so in notice, and one above ${ROWS_CEILING} under any other returns ${ROWS_CEILING} the same way — on an offset page the notice also names the offset that continues after the records returned.` : 'Values above the active cap are rejected.'} 0 returns no works, only totalResults and any facets, and does not advance a cursor walk.`,
   ),
   facets: z
     .partialRecord(
@@ -344,12 +189,13 @@ const searchWorksBaseInput = z.object({
     )
     .optional()
     .describe(
-      `Value counts over the whole match set — the records totalResults counts, not just this page — keyed by facet name, each set to "*" or a number of values. Crossref returns the values with the highest counts, at most ${FACET_VALUE_CEILING} per facet; a facet whose values reach its limit may have more, and notice names it. Example: {"published":"*","publisher-name":10} counts works per publication year and for the 10 publishers with the most. Pair with rows: 0 for the counts alone.`,
+      `Value counts over the whole match set — the records totalResults counts, not just this page — keyed by facet name, each set to "*" or a number of values. Crossref returns the values with the highest counts, at most ${FACET_VALUE_CEILING} per facet; a facet whose values reach its limit may have more, and notice names it. category-name counts only works registered through 2024, and the category-name filter matches nothing. Example: {"published":"*","publisher-name":10} counts works per publication year and for the 10 publishers with the most. Pair with rows: 0 for the counts alone.`,
     ),
   authorLimit: pageSizeSchema(1, SEARCH_WORKS_AUTHOR_LIMIT_CAP, 25).describe(
-    clampLimits
-      ? `Maximum number of authors to return per work (1–${SEARCH_WORKS_AUTHOR_LIMIT_CAP} per call, default 25; a larger value applies ${SEARCH_WORKS_AUTHOR_LIMIT_CAP} and says so in notice). Ordinary records fit under the default; large-collaboration papers deposit thousands, and a page of them is large enough to exhaust a client context. Each work reports its full deposited total as authorCount — call crossref_get_work with that work doi to page the authors this cap left out.`
-      : `Maximum number of authors to return per work (1–${SEARCH_WORKS_AUTHOR_LIMIT_CAP} per call, default 25). Ordinary records fit under the default; large-collaboration papers deposit thousands, and a page of them is large enough to exhaust a client context. Each work reports its full deposited total as authorCount — call crossref_get_work with that work doi to page the authors this cap left out.`,
+    `Maximum number of authors, and of editors, to return per work (1–${SEARCH_WORKS_AUTHOR_LIMIT_CAP} per call, default 25${clampLimits ? `; a larger value applies ${SEARCH_WORKS_AUTHOR_LIMIT_CAP} and says so in notice` : ''}). Ordinary records fit under the default; large-collaboration papers deposit thousands, and a page of them is large enough to exhaust a client context. Each work reports its full deposited totals as authorCount and editorCount — call crossref_get_work with that work doi for what this cap left out: it pages the authors and returns every editor.`,
+  ),
+  funderLimit: pageSizeSchema(1, SEARCH_WORKS_FUNDER_LIMIT_CAP, 25).describe(
+    `Maximum number of funders to return per work (1–${SEARCH_WORKS_FUNDER_LIMIT_CAP} per call, default 25${clampLimits ? `; a larger value applies ${SEARCH_WORKS_FUNDER_LIMIT_CAP} and says so in notice` : ''}). Read only when fields names funder. Ordinary records fit under the default; a large-collaboration paper can deposit several hundred. Each work reports its full deposited total as funderCount — raise this, or call crossref_get_work with that work doi, for the funders this cap left out.`,
   ),
   offset: z
     .number()
@@ -357,7 +203,7 @@ const searchWorksBaseInput = z.object({
     .min(0)
     .optional()
     .describe(
-      'Zero-based result offset for offset-based paging. Cannot be used with cursor. Capped at ~10K: offset + rows cannot pass it, so a page that would returns the rows that fit and says so in notice, and an offset at or past it is refused. Use cursor for deeper paging. A search with filters only and no sort has no fixed order: identical requests can order its records differently, so successive offsets can repeat or skip one — sort:"created" with order:"asc" holds the order.',
+      'Zero-based result offset for offset-based paging. Cannot be used with cursor. Capped at ~10K: offset + rows cannot pass it, so a page that would returns the rows that fit and says so in notice, and an offset at or past it is refused. Use cursor for deeper paging. Offset pages hold no fixed order: works that tie on the sort value, and all works in a search with filters only and no sort, can change places between identical requests, so successive offsets can repeat or skip some. To read every match once, use cursor="*" with sort="created".',
     ),
   cursor: z
     .string()
@@ -386,7 +232,7 @@ const searchWorksBaseInput = z.object({
     ])
     .optional()
     .describe(
-      'Sort field. Omitted, an offset page with a query term is ranked by relevance, and so is a cursor walk with one (sent as score). The publication-date sorts (published, published-print, published-online) work with offset paging only — Crossref refuses them alongside cursor; every other sort works with either.',
+      'Sort field. Omitted, an offset page with a query term is ranked by relevance, and so is a cursor walk with one. Works that tie on the sort value can change places between requests, so offset pages can repeat or skip some under any sort; cursor="*" with sort="created" reads every match once. The publication-date sorts (published, published-print, published-online) work with offset paging only — Crossref refuses them alongside cursor; every other sort works with either.',
     ),
   order: z
     .union([z.literal(''), z.enum(['asc', 'desc']).describe('Sort direction')])
@@ -399,23 +245,23 @@ const searchWorksBaseInput = z.object({
 const searchWorksInput = clampLimits
   ? searchWorksBaseInput
   : searchWorksBaseInput.strict().superRefine((val, ctx) => {
-      const { cap } = resolveSearchWorksRowsTier(val.fields);
-      if (cap < ROWS_CEILING && val.rows > cap && val.rows <= ROWS_CEILING) {
+      // Above ROWS_CEILING the schema's own maximum has already refused the value.
+      const { rowsCap } = resolveSelection(val.fields);
+      if (val.rows > rowsCap && val.rows <= ROWS_CEILING) {
         ctx.addIssue({
           code: 'too_big',
           origin: 'number',
-          maximum: cap,
+          maximum: rowsCap,
           inclusive: true,
           path: ['rows'],
-          message: `Too big: expected number to be <=${cap}`,
+          message: `Too big: expected number to be <=${rowsCap}`,
         });
       }
     });
 
 export const searchWorksTool = tool('crossref_search_works', {
   title: 'Search Works',
-  description:
-    'Searches the Crossref works index (~188M records) by free text and/or structured filters. The generic query matches loosely across all fields; scope precisely with the field-specific parameters queryTitle, queryAuthor, and queryContainerTitle, or resolve a known citation to its DOI with queryBibliographic — all combine with each other and with query. Use the filter parameter for structured filtering (object with hyphen-separated Crossref keys). Sort options: relevance, score, is-referenced-by-count, references-count, published, published-print, published-online, deposited, indexed, created, updated. Each work returns at most authorLimit authors (25 by default) with authorCount reporting the full deposited total, since a single page of large-collaboration papers can carry tens of thousands of author entries; crossref_get_work pages the whole author list for any DOI whose list was cut. Funding acknowledgements with their award numbers, license terms, and registered full-text links come back only when fields names funder, license, or link, in the entry shapes crossref_get_work uses; each work then carries at most 25 funders, with funderCount the full deposited total. Post-publication updates ride each work as Crossref records them: updatedBy names each correction, retraction, expression of concern, or new version issued against it, and updateTo the works it is itself a notice for — an absent updatedBy does not mean the work was never updated. Set facets to count the matching works per value of a field — per publication year, publisher, type, funder, affiliation, ORCID, and more — over the whole match set in the same call; rows: 0 returns the counts alone. Offset-based paging is capped at ~10K results; use cursor="*" to start cursor-based deep paging, then pass the nextCursor value from each response to continue. A walk with a query term and no sort runs by relevance, one with filters only in Crossref registration order. The walk ends on the page where nextCursor is absent — that page also carries a notice saying the list is exhausted. Cursor and offset cannot be combined.',
+  description: `Searches the Crossref works index by free text and/or structured filters. The generic query matches loosely across all fields; scope precisely with the field-specific parameters queryTitle, queryAuthor, and queryContainerTitle, or resolve a known citation to its DOI with queryBibliographic — all combine with each other and with query. Use the filter parameter for structured filtering (object with hyphen-separated Crossref keys). Sort options: relevance, score, is-referenced-by-count, references-count, published, published-print, published-online, deposited, indexed, created, updated. Each work returns at most authorLimit authors, and as many editors (25 of each by default), with authorCount and editorCount the full deposited totals, since a single page of large-collaboration papers can carry tens of thousands of author entries; for any DOI whose list was cut, crossref_get_work pages the whole author list and returns every editor. These come back only when fields names them, in the shapes crossref_get_work uses: ${OPT_IN_HOLDINGS}. Post-publication updates ride each work as Crossref records them: updatedBy names each correction, retraction, expression of concern, or new version issued against it, and updateTo the works it is itself a notice for — an absent updatedBy does not mean the work was never updated. Set facets to count the matching works per value of a field — per publication year, publisher, type, funder, affiliation, ORCID, and more — over the whole match set in the same call; rows: 0 returns the counts alone. Offset-based paging is capped at ~10K results, and its pages can repeat or skip works; to read every match once, or past the cap, use cursor="*" with sort="created", then pass the nextCursor value from each response to continue. A walk with a query term and no sort runs by relevance, one with filters only in Crossref registration order. The walk ends on the page where nextCursor is absent — that page also carries a notice saying the list is exhausted.`,
   annotations: { readOnlyHint: true, openWorldHint: true },
 
   input: searchWorksInput,
@@ -478,19 +324,19 @@ export const searchWorksTool = tool('crossref_search_works', {
       .boolean()
       .optional()
       .describe(
-        'True when at least one work on this page had its author list cut by authorLimit. Absent when every work on the page carries its full deposited author list.',
+        'True when at least one work on this page had its author or editor list cut by authorLimit. Absent when every work on the page carries both lists as deposited.',
       ),
     cap: z
       .number()
       .optional()
-      .describe('The per-work author cap applied to this page. Absent when no list was cut.'),
+      .describe(
+        'The per-work cap applied to the author and editor lists on this page. Absent when neither was cut on any work.',
+      ),
     notice: z
       .string()
       .optional()
       .describe(
-        clampLimits
-          ? `Guidance on an empty page, naming which of its three causes applies: a query nothing matched, an offset past the end of a list that did match, or a cursor walk that has reached the end of the list. A rows: 0 page names only the first, and beside a cursor says that the page does not advance the walk. On a page carrying records, present when authorLimit cut at least one work's author list or the ${FUNDER_LIMIT}-funder cap one work's funder list, naming how many and the route to the rest; when a grant row lacks the title a selection of both type and title asked for, naming crossref_get_work as the route to it; or when every query term and filter value was supplied blank, so the page lists the whole index unfiltered. On any page, present when rows or authorLimit was above its per-call cap, naming the value requested and the cap applied — for rows under a fields selection naming funder, license, or link, also the caps a selection without them takes; under one naming abstract or author, also that one naming neither takes rows up to ${ROWS_CEILING}; on an offset page with records remaining, also the offset that continues after the records returned. On an offset page where offset + rows would pass the ~10K offset ceiling, present naming the rows requested and the rows that fit and were applied, and, when records remain past the ceiling, cursor as the route to them. Present when a facets count was above ${FACET_VALUE_CEILING}, naming the count requested and the ${FACET_VALUE_CEILING} applied, and when a facet returned as many values as its limit, naming the facet and the route to the values it may have left out. A page needing more than one caveat carries them all in this one string.`
-          : `Guidance on an empty page, naming which of its three causes applies: a query nothing matched, an offset past the end of a list that did match, or a cursor walk that has reached the end of the list. A rows: 0 page names only the first, and beside a cursor says that the page does not advance the walk. On a page carrying records, present when authorLimit cut at least one work's author list or the ${FUNDER_LIMIT}-funder cap one work's funder list, naming how many and the route to the rest; when a grant row lacks the title a selection of both type and title asked for, naming crossref_get_work as the route to it; or when every query term and filter value was supplied blank, so the page lists the whole index unfiltered. On an offset page where offset + rows would pass the ~10K offset ceiling, present naming the rows requested and the rows that fit and were applied, and, when records remain past the ceiling, cursor as the route to them. Present when a facets count was above ${FACET_VALUE_CEILING}, naming the count requested and the ${FACET_VALUE_CEILING} applied, and when a facet returned as many values as its limit, naming the facet and the route to the values it may have left out. A page needing more than one caveat carries them all in this one string.`,
+        `Guidance on an empty page, naming which of its three causes applies: a query nothing matched (with how exactly a container-title or group-title filter matches, when one was set), an offset past the end of a list that did match, or a cursor walk that has reached the end of the list. A rows: 0 page names only the first, and beside a cursor says that the page does not advance the walk. On a page carrying records, present when authorLimit cut at least one work's author or editor list or funderLimit one work's funder list, naming how many and the route to the rest; when a grant row lacks the title a selection of both type and title asked for, naming crossref_get_work as the route to it; or when every query term and filter value was supplied blank, so the page lists the whole index unfiltered.${clampLimits ? ` On any page, present when rows, or an authorLimit or funderLimit the selection reads, was above its per-call cap, naming the value requested and the cap applied — for rows under a fields selection naming ${FREE_TEXT}, also that one naming neither takes rows up to ${ROWS_CEILING}; on an offset page with records remaining, also the offset that continues after the records returned.` : ''} On an offset page where offset + rows would pass the ~10K offset ceiling, present naming the rows requested and the rows that fit and were applied, and, when records remain past the ceiling, cursor as the route to them. Present when a facets count was above ${FACET_VALUE_CEILING}, naming the count requested and the ${FACET_VALUE_CEILING} applied, and when a facet returned as many values as its limit, naming the facet and the route to the values it may have left out. Present when a long filter was matched only as typed. A page needing more than one caveat carries them all in this one string.`,
       ),
   },
 
@@ -500,6 +346,7 @@ export const searchWorksTool = tool('crossref_search_works', {
     SORT_CURSOR_CONFLICT,
     INVALID_CURSOR,
     INVALID_PARAMETER,
+    REQUEST_TOO_LONG,
     PAGE_TOO_LARGE,
     {
       reason: 'cursor_offset_conflict',
@@ -594,31 +441,34 @@ export const searchWorksTool = tool('crossref_search_works', {
     }
 
     // No selection is the default one, never Crossref's whole record.
-    const {
-      effective: fields,
-      optIn,
-      heavy,
-      cap: rowsCap,
-    } = resolveSearchWorksRowsTier(input.fields);
-    const selects = (name: SelectName) => fields.includes(name);
+    const { names: selection, rowsCap } = resolveSelection(input.fields);
+    const selects = (name: SelectName) => selection.includes(name);
     /**
-     * Clamped once, here, so the offset window, the upstream request, the per-work author
-     * slice, and the `cap` enrichment all read the page size actually used. A selection
-     * carrying what makes a work heavy is capped lower: funder, license, or link at 200;
-     * abstract or author (including omitted `fields`) at 500; light selections at Crossref's
-     * 1000-row ceiling.
+     * Clamped once, here, so the offset window, the upstream request, the per-work slices, and
+     * the `cap` enrichment all read the sizes actually used. A per-work limit on a list the
+     * selection leaves out is applied to nothing, so it is held to its cap without a clamp to
+     * report.
      */
-    const rowsClamp = clampPageSize('rows', input.rows, rowsCap, {
-      tool: 'crossref_search_works',
-      log: ctx.log,
-    });
-    const authorLimitClamp = clampPageSize(
+    const clampContext = { tool: 'crossref_search_works', log: ctx.log } as const;
+    const rowsClamp = clampPageSize('rows', input.rows, rowsCap, clampContext);
+    const perWorkLimit = (
+      name: 'authorLimit' | 'funderLimit',
+      cap: number,
+      isRead: boolean,
+    ): ClampedPageSize =>
+      isRead
+        ? clampPageSize(name, input[name], cap, clampContext)
+        : { value: Math.min(input[name], cap) };
+    const authorLimit = perWorkLimit(
       'authorLimit',
-      input.authorLimit,
       SEARCH_WORKS_AUTHOR_LIMIT_CAP,
-      { tool: 'crossref_search_works', log: ctx.log },
+      selects('author') || selects('editor'),
     );
-    const authorLimit = authorLimitClamp.value;
+    const funderLimit = perWorkLimit(
+      'funderLimit',
+      SEARCH_WORKS_FUNDER_LIMIT_CAP,
+      selects('funder'),
+    );
     /**
      * Facets in the order the caller listed them, each with the limit sent. A blank limit is a
      * facet a form left unfilled, read as omitted like a blank filter value, and a count written
@@ -672,7 +522,7 @@ export const searchWorksTool = tool('crossref_search_works', {
         queryContainerTitle: terms.queryContainerTitle,
       }),
       ...(filter !== undefined && { filter }),
-      fields,
+      fields: selection,
       ...(input.offset !== undefined && { offset: input.offset }),
       ...(cursor !== undefined && { cursor }),
       ...(sort !== undefined && { sort }),
@@ -683,61 +533,13 @@ export const searchWorksTool = tool('crossref_search_works', {
     };
     const result = await svc.searchWorks(searchOpts, ctx);
 
-    const works = result.items.map((raw) => {
-      const published = resolveWorkSummaryDate(raw);
-      const containerTitles = raw['container-title']?.map(normalizeMarkupText);
-      const containerTitle = containerTitles?.[0];
-      const abstract = raw.abstract === undefined ? undefined : normalizeAbstract(raw.abstract);
-      return {
-        doi: raw.DOI,
-        ...(raw.title?.[0] !== undefined && { title: normalizeMarkupText(raw.title[0]) }),
-        ...(raw.type != null && { type: raw.type }),
-        /**
-         * The cap is applied here, once, so structuredContent and format() are handed the
-         * identical list — the same split get-references uses for its page. authorCount rides
-         * alongside so a cut list is visibly cut rather than passing for the whole deposit.
-         */
-        ...(raw.author && {
-          authorCount: raw.author.length,
-          authors: raw.author.slice(0, authorLimit).map((a) => ({
-            ...(a.given && { given: normalizeText(a.given) }),
-            ...(a.family && { family: normalizeText(a.family) }),
-            ...(a.name && { name: normalizeText(a.name) }),
-          })),
-        }),
-        ...(published !== undefined && { published }),
-        ...projectApproved(raw),
-        ...(containerTitle !== undefined && { containerTitle, containerTitles }),
-        ...projectLocators(raw),
-        ...projectEvent(raw),
-        ...(raw.ISSN?.length && { issn: raw.ISSN }),
-        ...(raw.publisher !== undefined && { publisher: normalizeText(raw.publisher) }),
-        // A digit string (`"311"`) as Crossref deposits it; anything else is no ID to pass on.
-        ...(raw.member !== undefined &&
-          /^\d+$/.test(raw.member) && { memberId: Number(raw.member) }),
-        ...projectUpdates(raw),
-        ...(raw['is-referenced-by-count'] !== undefined && {
-          isReferencedByCount: raw['is-referenced-by-count'],
-        }),
-        ...(raw['references-count'] !== undefined && {
-          referencesCount: raw['references-count'],
-        }),
-        ...(raw.score !== undefined && { score: raw.score }),
-        ...(abstract !== undefined && { abstract }),
-        /**
-         * The opt-in lists are read only where named, so a page that never asked for them carries
-         * none whatever a record holds. Funders are cut here, once, as authors are, so both
-         * surfaces are handed the same list and funderCount keeps a cut one visibly cut.
-         */
-        ...(selects('funder') &&
-          raw.funder && {
-            funderCount: raw.funder.length,
-            funders: raw.funder.slice(0, FUNDER_LIMIT).map(normalizeFunder),
-          }),
-        ...(selects('license') && projectLicenses(raw)),
-        ...(selects('link') && projectLinks(raw)),
-      };
-    });
+    const works = result.items.map((raw) =>
+      projectWorkSummary(raw, {
+        selection,
+        authorLimit: authorLimit.value,
+        funderLimit: funderLimit.value,
+      }),
+    );
 
     const returned = works.length;
     /** Whether this page came back through the cursor, on the normalized value the request carried. */
@@ -780,12 +582,13 @@ export const searchWorksTool = tool('crossref_search_works', {
     const restart = rows === 0 ? undefined : cursorNotice(cursor);
     if (restart) notices.push(restart);
     const next = (offset ?? 0) + returned;
+    const walk = `walk the list with cursor="*"${sort?.startsWith('published') ? ' and sort="created" (a cursor cannot walk a publication-date sort)' : ''} and chain nextCursor`;
     if (windowCut) {
       // A window-cut page ends at the ceiling unless the list ends first; only then is there a
       // record past it to route to the cursor.
       notices.push(
         next >= OFFSET_CAP && next < result.totalResults
-          ? `${windowCut} — the last records offset paging reaches. To read past them, walk the list with cursor="*" and chain nextCursor; the walk starts at the first record, not after these.`
+          ? `${windowCut} — the last records offset paging reaches. To read past them, ${walk}; the walk starts at the first record, not after these.`
           : `${windowCut}.`,
       );
     } else if (rowsClamp.notice) {
@@ -800,27 +603,30 @@ export const searchWorksTool = tool('crossref_search_works', {
           ? ''
           : next < OFFSET_CAP
             ? ` Pass offset=${next} for the next page — the offset after the ${returned} records returned, not after the ${input.rows} requested.`
-            : ` Records past offset ${next} are beyond the ~${OFFSET_CAP} offset limit. To read them, walk the list with cursor="*" and chain nextCursor; the walk starts at the first record, not at offset ${next}.`;
+            : ` Records past offset ${next} are beyond the ~${OFFSET_CAP} offset limit. To read them, ${walk}; the walk starts at the first record, not at offset ${next}.`;
       /**
        * A selection the caller wrote is told how a larger page is reached. An omitted or empty
-       * `fields` selects every default field and keeps the notice such a page has always carried.
+       * `fields` selects every default field and gets the clamp notice alone.
        */
-      const tier = !input.fields?.length
-        ? ''
-        : optIn
-          ? ` That cap holds for a fields selection including funder, license, or link; without them, one including abstract or author takes rows up to ${SEARCH_WORKS_ROWS_CAP}, and one naming neither up to ${ROWS_CEILING}.`
-          : heavy
-            ? ` That cap holds for a fields selection including abstract or author; one naming neither takes rows up to ${ROWS_CEILING}.`
-            : '';
+      const tier =
+        input.fields?.length && rowsCap < ROWS_CEILING
+          ? ` That cap holds for a fields selection including ${FREE_TEXT}; one naming neither takes rows up to ${ROWS_CEILING}.`
+          : '';
       notices.push(`${rowsClamp.notice}${tier}${continuation}`);
     }
-    if (authorLimitClamp.notice) notices.push(authorLimitClamp.notice);
+    if (authorLimit.notice) notices.push(authorLimit.notice);
+    if (funderLimit.notice) notices.push(funderLimit.notice);
     for (const { name, requested, limit } of facetRequests) {
       if (requested !== limit) {
         notices.push(
           `facets.${name} ${requested} is above the ${FACET_VALUE_CEILING} values Crossref returns per facet, so ${limit} was applied.`,
         );
       }
+    }
+    if (result.filterAsTyped) {
+      notices.push(
+        'With the cleaned-up spelling of its DOIs and titles added, the filter was too long for Crossref, so its values were matched only as typed. Split them across calls to match both spellings.',
+      );
     }
     if (onlyBlankTerms) {
       notices.push(
@@ -846,6 +652,8 @@ export const searchWorksTool = tool('crossref_search_works', {
         notices.push(
           'No results matched the query. Try broadening the search terms or removing filters.',
         );
+        const exactTitle = exactTitleNotice(filter);
+        if (exactTitle) notices.push(exactTitle);
       } else if (rows === 0) {
         if (isCursorPage) {
           notices.push(
@@ -863,34 +671,17 @@ export const searchWorksTool = tool('crossref_search_works', {
       }
     }
 
-    /**
-     * Disclosure of the cap is page-level because the cut is per-work: `authorCount` on each
-     * work says which lists were shortened and by how much, and this pair says a cut happened
-     * at all, on both result surfaces, without enumerating DOIs a caller can already read off
-     * the works array.
-     */
-    const cutWorks = works.filter(
-      (w) => w.authorCount !== undefined && w.authorCount > (w.authors?.length ?? 0),
-    ).length;
-    if (cutWorks > 0) {
-      ctx.enrich({ truncated: true, cap: authorLimit });
-      // Raising authorLimit is advice only below the per-call cap; at it, a larger value clamps back.
-      const widen =
-        authorLimit < SEARCH_WORKS_AUTHOR_LIMIT_CAP
-          ? ', or raise authorLimit to widen the cap here'
-          : ` — ${SEARCH_WORKS_AUTHOR_LIMIT_CAP} is the most authorLimit applies, so a larger value widens nothing here`;
-      notices.push(
-        `Author lists were capped at ${authorLimit} per work — ${cutWorks} of the ${returned} ${returned === 1 ? 'work' : 'works'} on this page ${cutWorks === 1 ? 'carries' : 'carry'} more authors than are shown. Each work reports its full deposited total as authorCount; call crossref_get_work with that work doi to page its whole author list${widen}.`,
-      );
-    }
-    // The funder cut is disclosed the same way; its cap is fixed, so the one route is get_work.
-    const cutFunders = works.filter(
-      (w) => w.funderCount !== undefined && w.funderCount > (w.funders?.length ?? 0),
-    ).length;
-    if (cutFunders > 0) {
-      notices.push(
-        `Funder lists were capped at ${FUNDER_LIMIT} per work — ${cutFunders} of the ${returned} ${returned === 1 ? 'work' : 'works'} on this page ${cutFunders === 1 ? 'carries' : 'carry'} more funders than are shown. Each work reports its full deposited total as funderCount; call crossref_get_work with that work doi for its whole funder list.`,
-      );
+    // `truncated` and `cap` report the lists authorLimit cuts; `notice` alone names a funder cut.
+    const limits = { authorLimit: authorLimit.value, funderLimit: funderLimit.value };
+    for (const list of CUT_LISTS) {
+      const { noun, limitName } = list;
+      const cutWorks = works.filter(
+        (w) => (w[`${noun}Count` as const] ?? 0) > (w[`${noun}s` as const]?.length ?? 0),
+      ).length;
+      if (cutWorks === 0) continue;
+      const limit = limits[limitName];
+      if (limitName === 'authorLimit') ctx.enrich({ truncated: true, cap: limit });
+      notices.push(cutListNotice(list, { limit, cutWorks, returned }));
     }
     // Only a page that asked for both can tell an untitled grant from a row whose title was not selected.
     if (selects('type') && selects('title') && hasUntitledGrant(works)) {
@@ -953,64 +744,7 @@ export const searchWorksTool = tool('crossref_search_works', {
       );
     }
 
-    for (const w of result.works) {
-      lines.push(`### ${w.title ? mdTextInHeading(w.title) : w.doi}`);
-      lines.push(`**DOI:** ${w.doi}${w.type ? ` | **Type:** ${w.type}` : ''}`);
-      if (w.published?.year) lines.push(`**Published:** ${formatDateParts(w.published)}`);
-      const approved = approvedLine(w);
-      if (approved) lines.push(approved);
-      const containers = w.containerTitles?.length
-        ? w.containerTitle && !w.containerTitles.includes(w.containerTitle)
-          ? [w.containerTitle, ...w.containerTitles]
-          : w.containerTitles
-        : w.containerTitle
-          ? [w.containerTitle]
-          : [];
-      if (containers.length) lines.push(`**Journal:** ${containers.map(mdText).join(' | ')}`);
-      const locators = locatorLine(w);
-      if (locators) lines.push(locators);
-      const event = eventLine(w);
-      if (event) lines.push(event);
-      if (w.issn?.length) lines.push(`**ISSN:** ${w.issn.join(', ')}`);
-      if (w.publisher) lines.push(`**Publisher:** ${mdText(w.publisher)}`);
-      if (w.memberId !== undefined) lines.push(`**Member ID:** ${w.memberId}`);
-      /**
-       * Update links render ahead of the author line and abstract, so a retraction is seen
-       * before either. Each is a list of its own, opened and closed by a blank line so a
-       * CommonMark reader never folds the next field into the last bullet.
-       */
-      const sections = updateSections(w);
-      if (sections.length > 0) {
-        for (const section of sections) lines.push('', ...section);
-        lines.push('');
-      }
-      if (w.authors?.length) {
-        const authorStr = w.authors
-          .map((a) => [a.given, a.family, a.name].filter(Boolean).join(' '))
-          .filter(Boolean)
-          .map(mdText)
-          .join(', ');
-        const total = w.authorCount ?? w.authors.length;
-        const cut =
-          total > w.authors.length
-            ? ` — showing ${w.authors.length} of ${total}; call crossref_get_work with doi ${w.doi} to page the rest`
-            : '';
-        lines.push(`**Authors:** ${authorStr}${cut}`);
-      }
-      if (w.isReferencedByCount !== undefined) lines.push(`**Cited by:** ${w.isReferencedByCount}`);
-      if (w.referencesCount !== undefined) lines.push(`**References:** ${w.referencesCount}`);
-      if (w.score !== undefined) lines.push(`**Score:** ${w.score}`);
-      if (w.abstract) lines.push(`**Abstract:** ${mdText(w.abstract)}`);
-      /**
-       * Funders, licenses, and links close the block in the order crossref_get_work renders
-       * them, each list opened by a blank line; the blank line that ends the block closes the
-       * last, so the next work's heading is never read into its final bullet.
-       */
-      for (const section of [funderSection(w), licenseSection(w), linkSection(w)]) {
-        if (section) lines.push('', ...section);
-      }
-      lines.push('');
-    }
+    for (const work of result.works) lines.push(...workSummaryLines(work));
 
     /**
      * A page with neither a work nor a facet renders nothing of its own. Its counts and the
