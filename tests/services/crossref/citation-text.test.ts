@@ -135,6 +135,18 @@ describe('normalizeCitationMarkup on captured citations', () => {
       '[1]M. Fukugita and T. T. Yanagida, “<mml:math xmlns:mml=“http://www.w3.org/1998/Math/MathML” altimg=“si1.gif” overflow=“scroll”><mml:msub><mml:mrow><mml:mi>θ</mml:mi></mml:mrow><mml:mrow><mml:mn>13</mml:mn></mml:mrow></mml:msub></mml:math> in neutrino mass matrix with the minimal texture,” Physics Letters B, vol. 716, 2012, doi: 10.1016/j.physletb.2012.06.049.',
       '[1]M. Fukugita and T. T. Yanagida, “θ_{13} in neutrino mass matrix with the minimal texture,” Physics Letters B, vol. 716, 2012, doi: 10.1016/j.physletb.2012.06.049.',
     ],
+    [
+      '10.1111/aspp.12149',
+      'bibtex',
+      '@article{Abazov_2014, title={Megabits Versus Wahhabits: <scp>K</scp>azakhstan’s Policy on <scp>I</scp>slamic Content on the Internet}, volume={6}, ISSN={1943-0787}, url={http://dx.doi.org/10.1111/aspp.12149}, DOI={10.1111/aspp.12149}, number={4}, journal={Asian Politics &amp; Policy}, publisher={Wiley}, author={Abazov, Rafis and Alexandrova, Irina}, year={2014}, month=Oct, pages={639–643} }',
+      String.raw`@article{Abazov_2014, title={Megabits Versus Wahhabits: Kazakhstan’s Policy on Islamic Content on the Internet}, volume={6}, ISSN={1943-0787}, url={http://dx.doi.org/10.1111/aspp.12149}, DOI={10.1111/aspp.12149}, number={4}, journal={Asian Politics \& Policy}, publisher={Wiley}, author={Abazov, Rafis and Alexandrova, Irina}, year={2014}, month=Oct, pages={639–643} }`,
+    ],
+    [
+      '10.1111/aspp.12149',
+      'ris',
+      "TY  - JOUR\nDO  - 10.1111/aspp.12149\nUR  - http://dx.doi.org/10.1111/aspp.12149\nTI  - Megabits Versus Wahhabits: <scp>K</scp>azakhstan's Policy on <scp>I</scp>slamic Content on the Internet\nT2  - Asian Politics &amp; Policy\nAU  - Abazov, Rafis\nAU  - Alexandrova, Irina\nPY  - 2014\nDA  - 2014/10\nPB  - Wiley\nSP  - 639-643\nIS  - 4\nVL  - 6\nSN  - 1943-0779\nSN  - 1943-0787\nER  - ",
+      "TY  - JOUR\nDO  - 10.1111/aspp.12149\nUR  - http://dx.doi.org/10.1111/aspp.12149\nTI  - Megabits Versus Wahhabits: Kazakhstan's Policy on Islamic Content on the Internet\nT2  - Asian Politics & Policy\nAU  - Abazov, Rafis\nAU  - Alexandrova, Irina\nPY  - 2014\nDA  - 2014/10\nPB  - Wiley\nSP  - 639-643\nIS  - 4\nVL  - 6\nSN  - 1943-0779\nSN  - 1943-0787\nER  - ",
+    ],
   ];
 
   it.each(cases)('%s as %s', (_doi, format, body, expected) => {
@@ -382,6 +394,90 @@ describe('styled text', () => {
       '“Quantization in the ℂℙ(1) Nonlinear σ-Model.”',
     ],
   ])('reads markup a style re-cased: %j', (raw, expected) => {
+    expect(text(raw)).toBe(expected);
+  });
+
+  /**
+   * A title-casing style capitalizes the letter after every tag, so where a small-caps tag stands
+   * inside a word that letter is the style's. Each of the first ten is a title of a captured
+   * `modern-language-association` citation, named by its DOI.
+   */
+  it.each([
+    [
+      '10.1111/aspp.12149',
+      '“Megabits versus Wahhabits: <Scp>K</Scp>Azakhstan’s Policy on <Scp>I</Scp>Slamic Content on the Internet.” Asian Politics &Amp; Policy, edited by , vol. 6',
+      '“Megabits versus Wahhabits: Kazakhstan’s Policy on Islamic Content on the Internet.” Asian Politics & Policy, edited by , vol. 6',
+    ],
+    [
+      '10.1525/aa.1950.52.3.02a00030',
+      '“G<Scp>Rowth of</Scp> C<Scp>Lass</Scp> D<Scp>Istinctions and</Scp> P<Scp>Olitical</Scp> A<Scp>Uthority</Scp> A<Scp>Mong the</Scp> S<Scp>Kagit</Scp> I<Scp>Ndians</Scp>.”',
+      '“Growth of Class Distinctions and Political Authority Among the Skagit Indians.”',
+    ],
+    [
+      '10.1111/j.1530-0277.2011.01691.x',
+      '“<Scp>I</Scp>N <Scp>M</Scp>Emory of <Scp>D</Scp>Ora <Scp>B</Scp>. “<Scp>D</Scp>Ody” <Scp>G</Scp>Oldstein, <Scp>M.D.</Scp> 1922–2011.”',
+      '“In Memory of Dora B. “Dody” Goldstein, M.D. 1922–2011.”',
+    ],
+    [
+      '10.1111/j.1475-4967.2012.00522.x',
+      '“C<Scp>Ontaining</Scp> I<Scp>Ran</Scp>: W<Scp>Hat</Scp> D<Scp>Oes</Scp> I<Scp>T</Scp> M<Scp>Ean</Scp>?”',
+      '“Containing Iran: What Does It Mean?”',
+    ],
+    [
+      '10.5621/sciefictstud.40.2.0263',
+      'Gibson’s &Lt;Em&gt;B&Lt;Span Class=“Small-Caps”&Gt;Igend&lt;/Span&gt; T&lt;Span Class=“Small-Caps”&Gt;Rilogy&lt;/Span&gt;&Lt;/Em&gt;” Science',
+      'Gibson’s Bigend Trilogy” Science',
+    ],
+    [
+      '10.1002/jhbs.21549',
+      '“THE PROFESSORS: <Scp>E</Scp>DWARD <Scp>T</Scp>OLMAN’S ROLE IN THE <Scp>C</Scp>ALIFORNIA OATH.”',
+      '“THE PROFESSORS: EDWARD TOLMAN’S ROLE IN THE CALIFORNIA OATH.”',
+    ],
+    [
+      '10.1002/ptr.6186',
+      '“Suppression of Influenza<Scp>B</Scp>Virus Replication by Sakuranetin.”',
+      '“Suppression of Influenza B Virus Replication by Sakuranetin.”',
+    ],
+    [
+      '10.1111/socf.12068',
+      '“<Scp>NGO</Scp>S, <Scp>IO</Scp>S, and the <Scp>ICC</Scp>: Diagnosing and Framing Darfur.”',
+      '“NGOs, IOs, and the ICC: Diagnosing and Framing Darfur.”',
+    ],
+    [
+      '10.1002/eji.201344146',
+      '“Impaired Phosphorylation of <Scp>LAT</Scp> and <Scp>PLC</Scp>Γ1 Following <Scp>T</Scp>‐Cell Stimulation.”',
+      '“Impaired Phosphorylation of LAT and PLCγ1 Following T‐Cell Stimulation.”',
+    ],
+    [
+      '10.1002/eji.201242740',
+      '“Small Molecule Inhibitors of <Scp>ROR</Scp>Γt: Targeting <Scp>T</Scp>H17 Cells and Other Applications.”',
+      '“Small Molecule Inhibitors of RORγt: Targeting Th17 Cells and Other Applications.”',
+    ],
+    // The capital that opens a new word was the deposit's, and both letters after it are theirs.
+    ['a new word', 'Culebro D<Scp>C</Scp>Emetery', 'Culebro D Cemetery'],
+    ['accents', '<Scp>L</Scp>Éon, <Scp>L</Scp>E\u0301on', 'Léon, Le\u0301on'],
+    ['symbols', 'CYP3<Scp>A</Scp>4 and <Scp>CD</Scp>4', 'CYP3A4 and CD4'],
+    ['another element', '<I>G</I>Od and <Span>B</Span>Meson', 'G Od and B Meson'],
+    ['styled-content', '<Styled-Content Style=“Fixed-Case”>G</Styled-Content>Od', 'God'],
+  ])('lowers the capital a style put inside a word: %s', (_what, raw, expected) => {
+    expect(text(raw)).toBe(expected);
+  });
+
+  /** Nothing says a style re-cased these, so every capital is the deposit's. */
+  it.each([
+    [
+      'McFague, S. (2013). Falling in Love with <scp>G</scp>od and the World. The Ecumenical Review',
+      'McFague, S. (2013). Falling in Love with God and the World. The Ecumenical Review',
+    ],
+    [
+      'Doe, J. <scp>M</scp>cConst, <scp>D</scp>NA, <scp>T</scp>HOMAS, <scp>D</scp>R. J',
+      'Doe, J. McConst, DNA, THOMAS, DR. J',
+    ],
+    ['Doe, J. Culebro D<scp>C</scp>emetery. J', 'Doe, J. Culebro D Cemetery. J'],
+    ['Doe, J. <scp>SMITH</scp>S and <scp>TIR</scp>Δ. J', 'Doe, J. SMITH S and TIR Δ. J'],
+    ['DOE, J. <SCP>K</SCP>AZAKHSTAN AND <SCP>I</SCP>N. J', 'DOE, J. KAZAKHSTAN AND IN. J'],
+    ['DOE, J. HEPATITIS<SCP>C</SCP>VIRUS. J', 'DOE, J. HEPATITIS C VIRUS. J'],
+  ])('keeps the capitals of a title no style re-cased: %j', (raw, expected) => {
     expect(text(raw)).toBe(expected);
   });
 
@@ -720,6 +816,10 @@ describe('scaling', () => {
       (size) => repeatWhole(`&${'amp;'.repeat(Math.min(size, 80_000) / 4 - 1)}\n`, size),
     ],
     ['DOIs', (size) => repeatWhole('10.1234/a<b>c\n', size)],
+    ['words a style re-cased', (size) => repeatWhole('<Scp>G</Scp>Od A<Scp>B', size)],
+    ['one capital before a run of tags', (size) => `A<Scp>B${repeatWhole('</Scp>', size - 8)}c`],
+    ['small-caps openers side by side', (size) => `A${repeatWhole('<Scp>', size - 2)}B`],
+    ['plurals a style re-cased', (size) => repeatWhole('<Scp>AB</Scp>S ', size)],
   ])('text: %s', { timeout: 0 }, (_shape, make) => {
     expectLinearScaling(make, text);
   });

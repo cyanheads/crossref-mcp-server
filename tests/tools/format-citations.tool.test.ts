@@ -920,6 +920,28 @@ describe('crossref_format_citations', () => {
       },
     );
 
+    /** The title of `10.1111/aspp.12149`, whose style capitalizes the letter after each tag. */
+    it('reads a word split by small caps whole on both surfaces, in the case it was deposited', async () => {
+      http.route({
+        match: /\/transform$/,
+        respond: () =>
+          new Response(
+            'Abazov, Rafis. “Megabits versus Wahhabits: <Scp>K</Scp>Azakhstan’s Policy on <Scp>I</Scp>Slamic Content on the Internet.” Asian Politics &Amp; Policy, 2014.\n',
+          ),
+      });
+      const result = await settle(
+        runToolContract(formatCitationsTool, {
+          dois: ['10.1111/aspp.12149'],
+          format: 'text',
+          style: 'modern-language-association',
+        }),
+      );
+      const citation =
+        'Abazov, Rafis. “Megabits versus Wahhabits: Kazakhstan’s Policy on Islamic Content on the Internet.” Asian Politics & Policy, 2014.';
+      expect(result.structuredContent).toMatchObject({ results: [{ status: 'ok', citation }] });
+      expect(renderedText(textOf(result))).toContain(citation);
+    });
+
     /** `ieee` as Crossref formats it, one DOI to a request, and a DOI it has no record of. */
     function routeIeee() {
       http.route(

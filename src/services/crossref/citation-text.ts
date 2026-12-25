@@ -19,6 +19,12 @@
 
 import type { CitationFormat } from './citation-batch.js';
 import { decodeHtmlEntities } from './html-entities.js';
+import {
+  completesSmallCaps,
+  continuesCapital,
+  isStyledCapital,
+  smallCapsReader,
+} from './inline-separator.js';
 import { collapseWhitespace, normalizeMarkupText } from './markup-text.js';
 
 /**
@@ -249,7 +255,7 @@ function convertText(citation: string): string {
   const held = citation.replace(DOI_RUN_OR_TAG, (run) =>
     run.startsWith('<') ? run : `1${DOI_START}${dois.push(run) - 1}${DOI_END}`,
   );
-  const plain = plainValue(markEdges(lowerReferenceNames(held)));
+  const plain = plainValue(markEdges(lowerStyledCapitals(lowerReferenceNames(held))));
   if (plain === undefined) return citation;
   return closeEdges(plain).replace(HELD_DOI, (mark, index: string) => dois[Number(index)] ?? mark);
 }
@@ -283,6 +289,48 @@ function lowerReferenceNames(text: string): string {
         !/\p{L}/u.test(namedCharacter(lowered) ?? ''));
     return `&${run.toLowerCase()}${recased ? lowered : name};`;
   });
+}
+
+/** An element name as title case writes it (`Scp`, `Jats:Styled-Content`), and its local part. */
+const TITLE_CASED_NAME = /^(?:[\w.-]+:)?([A-Z][a-z][\w.-]*)/;
+
+/**
+ * Lower the capital a title-casing style put inside a word. It capitalizes the letter after every
+ * tag, so `<scp>K</scp>azakhstan’s` arrives as `<Scp>K</Scp>Azakhstan’s` and would read
+ * `KAzakhstan’s` once the tag comes out, and `<scp>NGO</scp>s` as `NGO S`. Only a tag whose own
+ * name the style re-cased says that it did: after `<scp>D</scp>NA` or `<scp>M</scp>cConst` every letter is as it was deposited.
+ */
+function lowerStyledCapitals(text: string): string {
+  const read = smallCapsReader(text);
+  const letters: number[] = [];
+  for (const match of text.matchAll(ANY_TAG)) {
+    const [source, close, tag, escapedClose, escapedTag] = match;
+    const body = tag ?? escapedTag ?? '';
+    const name = TITLE_CASED_NAME.exec(body)?.[1];
+    if (name === undefined) continue;
+    const isClose = Boolean(close || escapedClose);
+    const boundary = read(
+      source,
+      {
+        close: isClose,
+        escaped: tag === undefined,
+        name: name.toLowerCase(),
+        selfClose: body.endsWith('/'),
+      },
+      match.index,
+    );
+    if (!boundary || boundary.settled) continue;
+    const { start, end } = boundary;
+    const isInside = isStyledCapital(text, end) && continuesCapital(text, start, end);
+    if (isInside || (isClose && completesSmallCaps(text, start, end))) letters.push(end);
+  }
+  let lowered = '';
+  let resume = 0;
+  for (const at of letters) {
+    lowered += text.slice(resume, at) + text.charAt(at).toLowerCase();
+    resume = at + 1;
+  }
+  return lowered + text.slice(resume);
 }
 
 /** `ANY_TAG`, with its captures, or a character reference. */

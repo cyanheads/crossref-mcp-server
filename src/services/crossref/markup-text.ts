@@ -29,7 +29,15 @@
 
 import { type OutlineMark, outlineRecorder, readOutline } from './abstract-outline.js';
 import { decodeHtmlEntities, lowerEscapedReferences } from './html-entities.js';
+import { inlineSeparators, type Tag } from './inline-separator.js';
 import { type LinkText, linkTextReader } from './link-text.js';
+import {
+  ELEMENT_VERDICTS,
+  INLINE_ELEMENTS,
+  LINK_ELEMENTS,
+  TIGHT_ELEMENTS,
+  type Verdict,
+} from './markup-elements.js';
 import { mathmlText } from './mathml.js';
 
 /**
@@ -137,16 +145,6 @@ const ANY_TAG = new RegExp(`${TAG_SOURCE}|${ESCAPED_TAG_SOURCE}`, 'g');
  */
 const ANY_TAG_OR_AMPERSAND = new RegExp(`${TAG_SOURCE}|${ESCAPED_TAG_SOURCE}|&amp;`, 'g');
 
-/** One tag as the classifier reads it, however the deposit wrote it. */
-interface Tag {
-  readonly close: boolean;
-  /** Whether the deposit escaped it into its text. */
-  readonly escaped: boolean;
-  /** The local name, in lower case. */
-  readonly name: string;
-  readonly selfClose: boolean;
-}
-
 /**
  * The tag a match holds, from its capture groups — the three of `TAG`, or the six of `ANY_TAG` —
  * or undefined for the `&amp;` of `ANY_TAG_OR_AMPERSAND`, which captures nothing.
@@ -171,14 +169,6 @@ function tagOf(groups: ReadonlyArray<string | undefined>): Tag | undefined {
 }
 
 /**
- * What removing an element does to the text around it — or, for `keep`, that the bracket does
- * not come out on the element name alone. An unrecognized name is `keep` on the reference
- * surface because it is presumed to be content; a link element is `keep` until its own text is
- * checked for the address its `href` carries.
- */
-type Verdict = 'tight' | 'inline' | 'block' | 'keep';
-
-/**
  * What a surface decides that no shared rule does: the verdict for an element name on none of
  * the class lists, and whether a tag escaped into the text can be markup at all.
  */
@@ -201,77 +191,6 @@ const REFERENCE_SURFACE: Surface = { escapedMarkup: false, unlisted: 'keep' };
 
 /** A structured citation's content, where every tag is markup by construction — see `CITATION`. */
 const CITATION_CONTENT: Surface = { escapedMarkup: false, unlisted: 'inline' };
-
-/**
- * Elements that can carry an address in an attribute. Their tags come out only when the
- * element's own text already carries that address — see `linkAddressSurvives`.
- */
-const LINK_ELEMENTS = ['ext-link', 'uri', 'a'];
-
-/**
- * Inline emphasis in the HTML, JATS, and Springer spellings, plus the JATS citation fields
- * publishers deposit bare into an otherwise typed citation string.
- */
-const INLINE_ELEMENTS = [
-  'article-title',
-  'given-names',
-  'person-group',
-  'string-name',
-  'surname',
-  'italic',
-  'strong',
-  'collab',
-  'small',
-  'bold',
-  'fname',
-  'span',
-  'etal',
-  'scp',
-  'em',
-  'sc',
-  'i',
-  'b',
-  'u',
-];
-
-/**
- * Block boundaries. A publisher packing several citations into one field separates them here —
- * `refersplit` is the separator one publisher appends to each packed citation, self-closing and
- * carrying nothing, and the text before it ends in a period rather than a word character.
- */
-const BLOCK_ELEMENTS = ['disp-formula', 'refersplit', 'br', 'p'];
-
-/**
- * Scripts and inline formula wrappers: their content continues the token around them, and the
- * wrapper itself carries nothing the text does not — `<tex Notation="TeX">$\hbox{1}/f$</tex>`
- * reads as the TeX it wraps.
- */
-const TIGHT_ELEMENTS = [
-  'inline-formula',
-  'ref_formula',
-  'superscript',
-  'subscript',
-  'tex-math',
-  'formula',
-  'stack',
-  'sub',
-  'sup',
-  'inf',
-  'tex',
-];
-
-/**
- * Every element name this server classifies, and what removing it does to the text around it.
- * Both markup passes read this one map, which is what keeps them from drifting apart; it is
- * exported so a test can drive the caller-visible outcome of every name in it, rather than
- * asserting that a name is present and leaving the behavior unpinned.
- */
-export const ELEMENT_VERDICTS = new Map<string, Verdict>([
-  ...LINK_ELEMENTS.map((name) => [name, 'keep'] as const),
-  ...TIGHT_ELEMENTS.map((name) => [name, 'tight'] as const),
-  ...INLINE_ELEMENTS.map((name) => [name, 'inline'] as const),
-  ...BLOCK_ELEMENTS.map((name) => [name, 'block'] as const),
-]);
 
 /**
  * A construct matched end to end — from its opening tag to the first closing tag after it — so
@@ -353,32 +272,6 @@ function replaceRegions(
     opener.lastIndex = resume;
   }
   return result + text.slice(resume);
-}
-
-/** Letters and digits in any script — Latin, CJK, Greek — not just ASCII `\w`. */
-const WORD_CHAR = /[\p{L}\p{N}]/u;
-
-/**
- * The marks a sentence ends on. Text resumes after one rather than continuing through it, so a
- * word that follows one is a new word however tightly the deposit packs it.
- */
-const SENTENCE_END = /[.:?!]/;
-
-/**
- * A word boundary leaves a space only where the text would otherwise run together: between two
- * word characters, or where a sentence ends and the next word begins.
- *
- * The first case is why an italic journal title followed by a comma closes up instead of gaining
- * a stray space before it. The second is why a heading a publisher marks with `<bold>` rather
- * than `<title>` keeps the space that separates it from the sentence before —
- * `…effectiveness of MOC.<bold>Methods</bold>` is two sentences, not one word. Only a following
- * word character earns the space, so a tag between a period and a bracket still closes up.
- */
-function separateWords(run: string, offset: number, whole: string): string {
-  const before = whole[offset - 1];
-  const after = whole[offset + run.length];
-  if (!before || !after || !WORD_CHAR.test(after)) return '';
-  return WORD_CHAR.test(before) || SENTENCE_END.test(before) ? ' ' : '';
 }
 
 /**
@@ -719,18 +612,6 @@ function settleEscapedTwice(text: string): string | undefined {
   return lowered === text ? undefined : settleEscapedTags(lowered);
 }
 
-/** The separator removing an element of a class leaves — see `stripMarkup`. */
-function separatorFor(
-  verdict: Exclude<Verdict, 'keep'>,
-  tag: string,
-  offset: number,
-  whole: string,
-): string {
-  if (verdict === 'tight') return '';
-  if (verdict === 'block') return ' ';
-  return separateWords(tag, offset, whole);
-}
-
 /**
  * Classify every well-formed tag in a string and remove the ones this surface recognizes as
  * markup, leaving the separator its class calls for. `surface` says what a name on none of the
@@ -768,7 +649,15 @@ function stripTags(text: string, surface: Surface, outline?: OutlineMark[]): str
     : undefined;
   const escaped = settled !== undefined;
   text = readNumericSuperscripts(settled ?? text, escaped);
-  const removed: string[] = [];
+  /** How many openers of each name came out and are not yet closed. */
+  const removed = new Map<string, number>();
+  const inlineSeparator = inlineSeparators(text);
+  /** The separator removing a tag leaves — see `stripMarkup`. A link's tags come out as inline. */
+  const separatorFor = (verdict: Verdict, source: string, tag: Tag, offset: number): string => {
+    if (verdict === 'tight') return '';
+    if (verdict === 'block') return ' ';
+    return inlineSeparator(source, tag, offset);
+  };
   /**
    * Link names whose closing tag is already known to be absent from the rest of the string.
    * The scan for one runs to the end when there is none, and tags are visited left to right,
@@ -782,65 +671,50 @@ function stripTags(text: string, surface: Surface, outline?: OutlineMark[]): str
   const escapedLinkText = linkTextReader(text, ESCAPED_LINK_CLOSERS);
   /** Per escaped link name, whether each escaped opener still open kept its tags. */
   const escapedLinks = new Map<string, boolean[]>();
-  const stripEscaped = (
-    tag: string,
-    { close, name, selfClose }: Tag,
-    offset: number,
-    whole: string,
-  ): string => {
-    let verdict = ELEMENT_VERDICTS.get(name) ?? surface.unlisted;
+  const stripEscaped = (source: string, tag: Tag, offset: number): string => {
+    const { close, name, selfClose } = tag;
+    const verdict = ELEMENT_VERDICTS.get(name) ?? surface.unlisted;
     if (verdict === 'keep') {
       const open = escapedLinks.get(name) ?? [];
       escapedLinks.set(name, open);
       if (close) {
-        if (open.pop()) return tag;
+        if (open.pop()) return source;
       } else if (selfClose || escapedUnclosed.has(name)) {
-        return tag;
+        return source;
       } else {
-        const inner = escapedLinkText(offset + tag.length, name);
+        const inner = escapedLinkText(offset + source.length, name);
         if (inner === undefined) {
           escapedUnclosed.add(name);
-          return tag;
+          return source;
         }
-        const deposited = `<${tag.slice('&lt;'.length, -'&gt;'.length).replaceAll('&quot;', '"')}>`;
+        const deposited = `<${source.slice('&lt;'.length, -'&gt;'.length).replaceAll('&quot;', '"')}>`;
         const kept = !linkAddressSurvives(deposited, inner);
         open.push(kept);
-        if (kept) return tag;
+        if (kept) return source;
       }
-      verdict = 'inline';
     }
-    return separatorFor(verdict, tag, offset, whole);
+    return separatorFor(verdict, source, tag, offset);
   };
-  const strip = (
-    tag: string,
-    { close, name, selfClose }: Tag,
-    offset: number,
-    whole: string,
-  ): string => {
-    let verdict = ELEMENT_VERDICTS.get(name) ?? surface.unlisted;
-    if (verdict === 'keep') {
-      if (close) {
-        if (!removed.includes(name)) return tag;
-      } else if (selfClose || unclosed.has(name)) {
-        return tag;
-      } else {
-        const inner = linkText(offset + tag.length, name);
+  const strip = (source: string, tag: Tag, offset: number): string => {
+    const { close, name, selfClose } = tag;
+    const verdict = ELEMENT_VERDICTS.get(name) ?? surface.unlisted;
+    const open = removed.get(name) ?? 0;
+    if (close) {
+      if (open === 0) return source;
+      removed.set(name, open - 1);
+    } else {
+      if (verdict === 'keep') {
+        if (selfClose || unclosed.has(name)) return source;
+        const inner = linkText(offset + source.length, name);
         if (inner === undefined) {
           unclosed.add(name);
-          return tag;
+          return source;
         }
-        if (!linkAddressSurvives(tag, inner)) return tag;
+        if (!linkAddressSurvives(source, inner)) return source;
       }
-      verdict = 'inline';
+      if (!selfClose) removed.set(name, open + 1);
     }
-    if (close) {
-      const opener = removed.lastIndexOf(name);
-      if (opener < 0) return tag;
-      removed.splice(opener, 1);
-    } else if (!selfClose) {
-      removed.push(name);
-    }
-    return separatorFor(verdict, tag, offset, whole);
+    return separatorFor(verdict, source, tag, offset);
   };
   const pattern = escaped ? ANY_TAG_OR_AMPERSAND : TAG;
   /** A match's replacement, and the tag it was, if it was one rather than an `&amp;`. */
@@ -848,11 +722,10 @@ function stripTags(text: string, surface: Surface, outline?: OutlineMark[]): str
     match: string,
     rest: Array<string | number | undefined>,
   ): { out: string; tag: Tag | undefined; offset: number } => {
-    const whole = rest.at(-1) as string;
     const offset = rest.at(-2) as number;
     const tag = tagOf(rest.slice(0, -2) as Array<string | undefined>);
     if (!tag) return { out: '&', tag, offset };
-    const out = (tag.escaped ? stripEscaped : strip)(match, tag, offset, whole);
+    const out = (tag.escaped ? stripEscaped : strip)(match, tag, offset);
     return { out, tag, offset };
   };
   if (!outline) return text.replace(pattern, (match: string, ...rest) => replace(match, rest).out);
@@ -896,7 +769,8 @@ function stripTags(text: string, surface: Surface, outline?: OutlineMark[]): str
  *    the bare JATS citation fields are a word boundary and leave a space only where the text
  *    would otherwise run together — between two word characters, or where a sentence ends and
  *    the next word begins — so `<i>Ann. Probab.</i>, 49` closes up while
- *    `MOC.<bold>Methods</bold>` does not. Block elements always leave a space,
+ *    `MOC.<bold>Methods</bold>` does not. Small caps leave none inside a word either
+ *    (`<scp>G</scp>od`) — see `inline-separator`. Block elements always leave a space,
  *    because the text before one ends in a period rather than a word character and two citations
  *    packed into one field must not run together. Link elements are the one class decided per
  *    occurrence rather than per name, because what a removed `<a href>` costs depends on where

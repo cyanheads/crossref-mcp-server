@@ -9,8 +9,8 @@
 
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { ELEMENT_VERDICTS } from '@/services/crossref/markup-elements.js';
 import {
-  ELEMENT_VERDICTS,
   normalizeAbstract,
   normalizeMarkupText,
   normalizeReferenceText,
@@ -19,6 +19,9 @@ import {
   stripReferenceMarkup,
 } from '@/services/crossref/markup-text.js';
 import { expectLinearScaling, nestTo, repeatTo, repeatWhole } from '../../helpers/scaling.js';
+
+/** The inline element names whose own name, or lack of attributes, says small caps. */
+const SMALL_CAPS_NAMES = new Set(['scp', 'sc', 'styled-content']);
 
 describe('stripJats', () => {
   it('removes XML tags from abstract', () => {
@@ -151,7 +154,7 @@ describe('normalizeMarkupText', () => {
     ['SUV in <sup>18</sup>F-FDG PET', 'SUV in ^{18}F-FDG PET'],
     ['SUV in &lt;sup&gt;18&lt;/sup&gt;F-FDG PET', 'SUV in ^{18}F-FDG PET'],
     ['Stereospecific <sup>5</sup><i>J</i><sub>HF</sub>', 'Stereospecific ^5 JHF'],
-    ['of <i>the</i>\n  <sup>1</sup><scp>H</scp> shifts', 'of the ^1 H shifts'],
+    ['of <i>the</i>\n  <sup>1</sup><scp>H</scp> shifts', 'of the ^1H shifts'],
     ['&alpha; <sup>1</sup>H NMR', 'α ^1H NMR'],
     ['<sup>1</sup>H, <sup>13</sup>C and <sup>15</sup>N', '^1H, ^{13}C and ^{15}N'],
     // A reference marker belongs to the clause before it (`10.1136/gutjnl-2012-302514b.173`).
@@ -1604,6 +1607,11 @@ describe('stripReferenceMarkup', () => {
         (size) => repeatWhole('<mixed-citation><surname>A</surname>', size),
       ],
       ['closers with no opener', (size) => repeatWhole('</i>', size)],
+      [
+        'closers over open tags of another name',
+        (size) =>
+          `<b>x</b>${repeatWhole('<i>', (size - 8) / 2)}${repeatWhole('</b>', (size - 8) / 2)}`,
+      ],
       /**
        * Link elements are the one class that scans forward from a tag for its own closing tag,
        * so a field packed with openers that never close is what makes that scan quadratic if
@@ -2183,17 +2191,20 @@ describe('the JATS pass and the reference pass', () => {
    * one where it sits between two periods. A name admitted with no case behind it is how the
    * separator classes drifted the first time. The second probe also separates the two halves of
    * the word-boundary rule: an inline tag opening after a period starts a new word and takes the
-   * space, while its closer sits before a period and does not.
+   * space, while its closer sits before a period and does not. Small caps are the inline names
+   * whose lone capital opens the word after it — see `small-caps tags` below.
    */
   it('gives every classified element name the behavior its class promises', () => {
     const joined: Record<string, [string, string]> = {
       tight: ['aXc', 'a.X.c'],
       inline: ['a X c', 'a. X.c'],
+      smallCaps: ['a Xc', 'a. X.c'],
       block: ['a X c', 'a. X .c'],
       keep: ['a<n>X</n>c', 'a.<n>X</n>.c'],
     };
     for (const [name, verdict] of ELEMENT_VERDICTS) {
-      const [tight, spaced] = joined[verdict] as [string, string];
+      const behavior = SMALL_CAPS_NAMES.has(name) ? 'smallCaps' : verdict;
+      const [tight, spaced] = joined[behavior] as [string, string];
       /**
        * A `keep` name is a link element, and it keeps its tags only while its `href` holds an
        * address its text does not. The probe hands it one, so what is measured is the verdict
@@ -2318,6 +2329,341 @@ describe('the JATS pass and the reference pass', () => {
       expect(normalizeReferenceText(raw), `reference pass on ${raw}`).toBe(raw);
     }
     expect(normalizeMarkupText('International <IR> Framework')).toBe('International Framework');
+  });
+});
+
+/**
+ * The word boundary at a small-caps tag. Publishers set the capitals of a word or symbol in small
+ * caps, so unlike other emphasis the tag often stands inside one: these pin where it closes up,
+ * where the capital is a word of its own, and what the rule leaves to every other element.
+ */
+describe('small-caps tags', () => {
+  /** One rule over both surfaces, so each case runs through both passes. */
+  const onBothSurfaces = (raw: string, expected: string) => {
+    expect(normalizeMarkupText(raw), `JATS pass on ${raw}`).toBe(expected);
+    expect(normalizeReferenceText(raw), `reference pass on ${raw}`).toBe(expected);
+  };
+
+  it.each([
+    ['<scp>G</scp>od and the World', 'God and the World'],
+    ['A<scp>utopsy</scp> F<scp>indings</scp>', 'Autopsy Findings'],
+    ['T<scp>HE</scp> <scp>H</scp>OLY SATURDAY', 'THE HOLY SATURDAY'],
+    ['<scp>M</scp>cConst and <scp>D</scp>NA', 'McConst and DNA'],
+    ['<scp>B</scp>', 'B'],
+    ['in <scp>G</scp>', 'in G'],
+    ['O’<scp>N</scp>eill and Al‐<scp>Q</scp>aeda', 'O’Neill and Al‐Qaeda'],
+    ['north‐central<scp>S</scp>pain', 'north‐central Spain'],
+    ['<i><scp>G</scp>od</i> <b><scp>I</scp>slam</b>', 'God Islam'],
+    // An accent written as a combining mark, and a capital written as a reference.
+    ['<scp>E\u0301</scp>tude', 'E\u0301tude'],
+    ['E\u0301<scp>tude</scp>', 'E\u0301tude'],
+    ['<scp>&Eacute;</scp>tude', 'Étude'],
+    ['<scp>&#201;</scp>tude', 'Étude'],
+  ])('joins a lone capital to the letters after it: %j', onBothSurfaces);
+
+  it.each([
+    ['<scp>CD</scp>4<sup>+</sup> cells', 'CD4^+ cells'],
+    ['<scp>AT</scp>1/<scp>ASK</scp>1/<scp>JNK</scp>3', 'AT1/ASK1/JNK3'],
+    ['<scp>CO</scp>₂‐based', 'CO₂‐based'],
+    ['CYP3<scp>A</scp>4', 'CYP3A4'],
+    ['<scp>JAK</scp>2‐<scp>V</scp>617<scp>F</scp>‐mediated', 'JAK2‐V617F‐mediated'],
+    ['PI3<scp>K</scp>/Akt', 'PI3K/Akt'],
+    ['3<scp>D</scp> germanium', '3D germanium'],
+    ['mutation 744<scp>C</scp>&gt;<scp>T</scp>', 'mutation 744C>T'],
+    // A Greek letter after a Latin capital names the chain; it does not open a word.
+    ['<scp>IL</scp>‐2<scp>R</scp>α', 'IL‐2Rα'],
+    ['<scp>IL</scp>‐13<scp>R</scp>α1', 'IL‐13Rα1'],
+    ['3<b><scp>D</scp></b> models', '3D models'],
+    ['3<scp>D\u0307</scp> models', '3D\u0307 models'],
+  ])('joins a capital and the digit beside it: %j', onBothSurfaces);
+
+  it.each([
+    ['novel mi<scp>RNA</scp>s, <scp>mRNA</scp>s’', 'novel mi RNAs, mRNAs’'],
+    ['groups (<scp>VCG</scp>s)', 'groups (VCGs)'],
+    ['S<scp>ection</scp>s', 'Sections'],
+    ['<scp>PPAR</scp>γ/<scp>TNF</scp>α1', 'PPARγ/TNFα1'],
+    ['<scp>NF</scp>κB and <scp>ROR</scp>γt', 'NFκB and RORγt'],
+    ['<scp>Fc</scp>γ receptor, <scp>IL2</scp>α', 'Fcγ receptor, IL2α'],
+    ['<i><scp>IG</scp></i>λ rearrangements', 'IGλ rearrangements'],
+    ['<jats:styled-content style="fixed-case">TNF</jats:styled-content>α‐induced', 'TNFα‐induced'],
+  ])('joins the plural s or the Greek letter that completes a symbol: %j', onBothSurfaces);
+
+  it.each([
+    ['<scp>DNA</scp>strands', 'DNA strands'],
+    ['<scp>DNA</scp>s<i>trands</i>', 'DNA s trands'],
+    ['<scp>DNA</scp>και <scp>RNA</scp>', 'DNA και RNA'],
+    ['<scp>TCR</scp>γδ<sup>+</sup>', 'TCR γδ^+'],
+    ['<scp>Methods.</scp>α‐Synuclein', 'Methods. α‐Synuclein'],
+    ['<scp>EXACTRAC</scp>x‐ray', 'EXACTRAC x‐ray'],
+    // An author's initial, as reference lists set it.
+    ['<scp>SMITH</scp>S, <scp>Jones</scp>S', 'SMITH S, Jones S'],
+    ['s<scp>RNA</scp> and α<scp>SMA</scp>', 's RNA and α SMA'],
+  ])('keeps the space before any other letter: %j', onBothSurfaces);
+
+  it.each([
+    // The nouns a letter names, whatever case a style or a deposit writes them in.
+    ['hepatitis<scp>C</scp>virus co‐infection', 'hepatitis C virus co‐infection'],
+    ['influenza<scp>B</scp>viruses', 'influenza B viruses'],
+    ['pregnane<scp>X</scp>receptor', 'pregnane X receptor'],
+    ['naive<scp>T</scp>cells, <scp>T</scp>cell', 'naive T cells, T cell'],
+    ['inducing<scp>M</scp>phase arrest', 'inducing M phase arrest'],
+    ['weak<scp>D</scp>type 42', 'weak D type 42'],
+    ['<scp>SM</scp>/<scp>J</scp>mouse line, <scp>J</scp>mice', 'SM/J mouse line, J mice'],
+    ['HEPATITIS<scp>C</scp>VIRUS', 'HEPATITIS C VIRUS'],
+    // A noun is a whole word.
+    ['<scp>T</scp>cellist <scp>C</scp>typed', 'Tcellist Ctyped'],
+    // A capital opening a new word.
+    ['Culebro D<scp>C</scp>emetery', 'Culebro D Cemetery'],
+    ['high‐<scp>K</scp>Schottky', 'high‐K Schottky'],
+    ['2004<scp>N</scp>ational <scp>H</scp>ealth', '2004 National Health'],
+    ['26–28<scp>S</scp>eptember', '26–28 September'],
+    ['2008<scp>Α</scp>θήνα', '2008 Αθήνα'],
+    // More than one capital, or a capital that is not alone.
+    ['4<scp>CAST</scp>', '4 CAST'],
+    ['5<scp>H<sub>2</sub>O</scp>', '5 H2O'],
+    ['<scp>cGMP</scp>accumulation', 'cGMP accumulation'],
+    ['orphanin<scp>FQ</scp>receptor', 'orphanin FQ receptor'],
+    ['<scp>TOR</scp>pathway', 'TOR pathway'],
+    ['i<scp>NOS</scp>and', 'i NOS and'],
+    ['<scp>Fc</scp>1', 'Fc 1'],
+    ['H<scp>5N1</scp>', 'H 5N1'],
+    ['Mc<scp>D</scp>owell', 'Mc Dowell'],
+    // A letter of a script without case is a word, not the rest of one.
+    ['<scp>A</scp>型', 'A 型'],
+  ])('keeps the space where the capital is a word of its own: %j', onBothSurfaces);
+
+  /** A deposit that breaks the line beside the tag writes `D⏎oppler` and `T⏎cells` alike. */
+  it('leaves whitespace the deposit put beside the tag', () => {
+    onBothSurfaces('tissue\n  <scp>D</scp>\n  oppler imaging', 'tissue D oppler imaging');
+    onBothSurfaces('<scp>CD</scp> 4 and 3 <scp>D</scp>', 'CD 4 and 3 D');
+  });
+
+  it.each([
+    ['<jats:scp>G</jats:scp>od <jats:sc>I</jats:sc>slam', 'God Islam'],
+    ['<SC>G</SC>od', 'God'],
+    ['B<span class="small-caps">igend</span>', 'Bigend'],
+    ['<span class="x smallcaps">G</span>od', 'God'],
+    ['<span style="font-variant: small-caps;">G</span>od', 'God'],
+    // A closing span is what its own opener was, whatever is nested in it or beside it.
+    ['<span class="small-caps">G<span class="x">o</span></span>d', 'G o d'],
+    ['<span class="small-caps">G</span>od <span class="x">B</span>meson', 'God B meson'],
+    ['<span>B</span>meson', 'B meson'],
+    // Letters whose case Wiley fixes: `<scp>` in its titles, this in its abstracts.
+    ['<jats:styled-content style="fixed-case">S</jats:styled-content>ulawesi', 'Sulawesi'],
+    ['<jats:styled-content>M</jats:styled-content>atrix', 'Matrix'],
+    [
+      '<jats:styled-content style="fixed-case"><jats:styled-content>R</jats:styled-content></jats:styled-content>ecipient',
+      'Recipient',
+    ],
+    [
+      '<jats:styled-content style="fixed-case"><jats:roman>G</jats:roman></jats:styled-content>od',
+      'God',
+    ],
+  ])('reads every spelling of small caps: %j', onBothSurfaces);
+
+  it.each([
+    ['T&lt;sc&gt;he&lt;/sc&gt; J&lt;sc&gt;ewish&lt;/sc&gt;', 'The Jewish'],
+    ['&lt;scp&gt;G&lt;/scp&gt;od', 'God'],
+    ['&amp;lt;scp&amp;gt;G&amp;lt;/scp&amp;gt;od', 'God'],
+    ['&lt;em&gt;B&lt;span class="small-caps"&gt;igend&lt;/span&gt;&lt;/em&gt;', 'Bigend'],
+    ['&lt;span class=&quot;small-caps&quot;&gt;G&lt;/span&gt;od', 'God'],
+    ['&lt;styled-content style="fixed-case"&gt;G&lt;/styled-content&gt;od', 'God'],
+    ['&lt;styled-content style=&quot;fixed-case&quot;&gt;CD&lt;/styled-content&gt;4', 'CD4'],
+    [
+      '3&lt;scp&gt;D&lt;/scp&gt; models, 2004&lt;scp&gt;N&lt;/scp&gt;ational',
+      '3D models, 2004 National',
+    ],
+    // Deposited and escaped tags pair apart, so neither closes the other's span.
+    [
+      '<span class="small-caps">&lt;span class="x"&gt;G&lt;/span&gt;</span>od &lt;span&gt;B&lt;/span&gt;meson',
+      'God B meson',
+    ],
+    // A closer with no opener is what its own name says.
+    ['&lt;/scp&gt;G&lt;/scp&gt;od &lt;/span&gt;B&lt;/span&gt;meson', 'God B meson'],
+  ])('reads small caps escaped into a JATS field: %j', (raw, expected) => {
+    expect(normalizeMarkupText(raw)).toBe(expected);
+  });
+
+  /** A style that marks something other than letters inside a word is plain inline emphasis. */
+  it('reads any other styled-content as inline emphasis', () => {
+    onBothSurfaces(
+      'tuning <styled-content style-type="number">1018</styled-content>-nm laser',
+      'tuning 1018-nm laser',
+    );
+    onBothSurfaces(
+      '调谐<styled-content style-type="number">1018</styled-content> nm',
+      '调谐 1018 nm',
+    );
+    onBothSurfaces('<styled-content style="color:red">B</styled-content>meson', 'B meson');
+  });
+
+  /** The published abstracts, whose every capital is tagged this way. */
+  it.each([
+    [
+      '10.1111/izy.12046',
+      '<jats:p>The <jats:styled-content style="fixed-case">M</jats:styled-content>aleo <jats:italic><jats:styled-content style="fixed-case">M</jats:styled-content>acrocephalon maleo</jats:italic> is endemic to <jats:styled-content style="fixed-case">S</jats:styled-content>ulawesi</jats:p>',
+      'The Maleo Macrocephalon maleo is endemic to Sulawesi',
+    ],
+    [
+      '10.1111/pala.12067',
+      '<jats:p><jats:italic><jats:styled-content style="fixed-case">R</jats:styled-content>etrotapes andrillorum</jats:italic>sp. nov.,<jats:italic><jats:styled-content style="fixed-case">H</jats:styled-content>iatella</jats:italic>cf.<jats:italic>arctica</jats:italic>(<jats:styled-content style="fixed-case">L</jats:styled-content>innaeus, 1767) and six taxa of<jats:styled-content style="fixed-case">P</jats:styled-content>ectinidae</jats:p>',
+      'Retrotapes andrillorum sp. nov., Hiatella cf. arctica(Linnaeus, 1767) and six taxa of Pectinidae',
+    ],
+    [
+      '10.1111/bre.12012',
+      '<jats:p>show young<jats:styled-content style="fixed-case"><jats:roman>AHe</jats:roman></jats:styled-content>ages (ranging from 2.6 Ma)</jats:p>',
+      'show young AHe ages (ranging from 2.6 Ma)',
+    ],
+    [
+      '10.1111/mmi.12147',
+      '<jats:p>that <jats:styled-content style="fixed-case"><jats:roman>VipA</jats:roman></jats:styled-content>/<jats:styled-content style="fixed-case"><jats:roman>VipB</jats:roman></jats:styled-content>, allowing</jats:p>',
+      'that VipA/VipB, allowing',
+    ],
+  ])('reads the abstract of %s', (_doi, raw, expected) => {
+    expect(normalizeAbstract(raw)).toBe(expected);
+  });
+
+  /**
+   * Inline tags that open together, or close together, are one boundary, decided by the text at
+   * its two ends: `species of<i><scp>D</scp>imophora</i>` has the same gap as `of<scp>D</scp>…`.
+   */
+  it.each([
+    ['species of<i><scp>D</scp>imophora</i>', 'species of Dimophora'],
+    ['species of<scp><i>D</i></scp>imophora', 'species of Dimophora'],
+    ['hepatitis<b><scp>C</scp></b>virus', 'hepatitis C virus'],
+    ['hepatitis<scp><i>C</i></scp>virus', 'hepatitis C virus'],
+    ['<i><b><scp>G</scp></b></i>od', 'God'],
+    ['<scp><scp>G</scp></scp>od', 'God'],
+    ['the<i><scp><b>ICAM4</b></scp></i>gene', 'the ICAM4 gene'],
+    ['taxa.<i><scp>L</scp>oricicaris</i>', 'taxa. Loricicaris'],
+    // A script continues the token, so a run ends at one.
+    ['<scp>xvii</scp><sup>e</sup> siècle', 'xviie siècle'],
+    ['Bcl‐x<sub><scp>L</scp></sub> expression', 'Bcl‐xL expression'],
+    // Tags that close and open side by side are two boundaries with nothing between them.
+    ['<scp>CD</scp><scp>4</scp>', 'CD4'],
+    ['<scp>UHF</scp><i>RFID</i>', 'UHFRFID'],
+  ])('decides a run of tags by the text at its ends: %j', onBothSurfaces);
+
+  /** A deposit that lost the space after a comma, against the letters of a stereodescriptor. */
+  it.each([
+    ['in<scp>A</scp>capulco,<scp>M</scp>exico', 'in Acapulco, Mexico'],
+    ['<scp>PIK3CA</scp>,<scp>JAK</scp>2,<scp>BRAF</scp>', 'PIK3CA, JAK2, BRAF'],
+    ['sp. nov.,<i><scp>H</scp>iatella</i>', 'sp. nov., Hiatella'],
+    ['poly(<scp>D</scp>,<scp>L</scp>‐lactic acid)', 'poly(D,L‐lactic acid)'],
+    ['poly(<scp>d</scp>,<scp>l</scp>)lactic', 'poly(d,l)lactic'],
+    ['a <scp>D</scp>,<scp>D</scp>‐carboxypeptidase', 'a D,D‐carboxypeptidase'],
+    ['2,<scp>3</scp>‐disubstituted, 1,<scp>25D</scp>', '2,3‐disubstituted, 1,25D'],
+    ['<scp>God</scp>,the', 'God,the'],
+    ['<scp>God,</scp>the', 'God,the'],
+    ['<i>N</i>,<i>Nx</i>‐dimethyl', 'N,Nx‐dimethyl'],
+  ])('separates a word in small caps from the comma before it: %j', onBothSurfaces);
+
+  /**
+   * The other side of the rule: a lone letter in any other emphasis is a symbol, so every other
+   * inline element keeps the boundary between two word characters it has always had.
+   */
+  it('leaves every other inline element a word boundary', () => {
+    const others = [...ELEMENT_VERDICTS]
+      .filter(([name, verdict]) => verdict === 'inline' && !SMALL_CAPS_NAMES.has(name))
+      .map(([name]) => name);
+    expect(others).toContain('span');
+    for (const name of others) {
+      const tagged = (inner: string) => `<${name}>${inner}</${name}>`;
+      onBothSurfaces(`two-body${tagged('B')}meson decays`, 'two-body B meson decays');
+      onBothSurfaces(`${tagged('G')}od`, 'G od');
+      onBothSurfaces(`A${tagged('utopsy')}`, 'A utopsy');
+      onBothSurfaces(`${tagged('CD')}4 V617${tagged('F')}`, 'CD 4 V617 F');
+      onBothSurfaces(`${tagged('RNA')}s ${tagged('PPAR')}γ`, 'RNA s PPAR γ');
+      onBothSurfaces(`Cu,${tagged('Zn')}`, 'Cu,Zn');
+    }
+  });
+
+  const shapes: Array<[string, (size: number) => string]> = [
+    ['lone capitals', (size) => repeatWhole('<scp>G</scp>od ', size)],
+    ['capitals no space separates', (size) => repeatWhole('A<scp>B</scp>', size)],
+    ['digits and capitals', (size) => repeatWhole('3<scp>D</scp>', size)],
+    ['openers that never close', (size) => `A${repeatWhole('<scp>', size - 2)}b`],
+    ['a run of nested tags', (size) => `A${nestTo('<scp><i>', 'B', '</i></scp>', size - 2)}c`],
+    ['tags after every capital', (size) => repeatWhole(`A<scp>B${'</i>'.repeat(20)}`, size)],
+    ['a capital before one long run', (size) => `3<scp>D${repeatWhole('</i>', size - 8)}x`],
+    ['commas before every tag', (size) => repeatWhole('x,<scp>M</scp>', size)],
+    ['plurals', (size) => repeatWhole('<scp>AB</scp>s ', size)],
+    ['Greek letters no space separates', (size) => repeatWhole('<scp>AB</scp>α', size)],
+    ['a plural before one long run', (size) => `<scp>A</scp>s${repeatWhole('</i>', size - 14)}x`],
+    ['unterminated brackets after every capital', (size) => repeatWhole('A<scp>B<zzzzzzzz ', size)],
+    ['nested styling spans', (size) => nestTo('<span class="small-caps">', 'G', '</span>', size)],
+    [
+      'escaped tags',
+      (size) => repeatWhole('A&lt;sc&gt;b&lt;/sc&gt; 3&lt;sc&gt;D&lt;/sc&gt; ', size),
+    ],
+    ['escaped openers', (size) => `${repeatWhole('A&lt;scp&gt;', size - 1)}b`],
+    ['one long line ending in a break', (size) => `A<scp>${repeatTo('B', size - 14)}</scp>\nc`],
+    ['breaks throughout', (size) => repeatWhole('<scp>D</scp>\r\n oppler\n', size)],
+  ];
+
+  it.each(shapes)(
+    'stays linear on %s',
+    (_name, make) => {
+      expectLinearScaling(make, (raw) => {
+        normalizeMarkupText(raw);
+        normalizeReferenceText(raw);
+      });
+    },
+    0,
+  );
+});
+
+/**
+ * World Scientific tags the symbols of a title `<font>`, which is styling with nothing in an
+ * attribute to lose. It is inline emphasis, never small caps.
+ */
+describe('a <font> element', () => {
+  it.each([
+    [
+      'MICROSTRUCTURE OF <font>Al</font>-<font>Ti</font>-<font>B</font>, (<font>n</font>)',
+      'MICROSTRUCTURE OF Al-Ti-B, (n)',
+    ],
+    ['<font>Na</font><sub>2</sub><font>O</font> glass', 'Na2O glass'],
+    ['ON <font>SU</font>(2) GAUGE', 'ON SU(2) GAUGE'],
+    ['<font face="Symbol" size=2>B</font>meson, <font>G</font>od', 'B meson, G od'],
+    ['Redesigning\n <font>C</font>\n <sub>4</sub>\n rice', 'Redesigning C 4 rice'],
+    ['<font>Ca</font><sup><font>2+</font></sup> ions', 'Ca^{2+} ions'],
+  ])('leaves a word boundary: %j', (raw, expected) => {
+    expect(normalizeMarkupText(raw), `JATS pass on ${raw}`).toBe(expected);
+    expect(normalizeReferenceText(raw), `reference pass on ${raw}`).toBe(expected);
+  });
+});
+
+/**
+ * The JATS and IEEE spellings of emphasis, a named phrase, and a cross-reference. Each stands inside
+ * a sentence, so the hyphen, comma, or bracket after its closing tag belongs to the text it wraps.
+ */
+describe('emphasis, named-content, underline, and xref elements', () => {
+  it.each([
+    [
+      'A &lt;emphasis emphasistype="smcaps"&gt;mux&lt;/emphasis&gt;-based Comparator',
+      'A mux-based Comparator',
+    ],
+    [
+      '<emphasis>p</emphasis>-methyl-, <emphasis>p</emphasis>-bromo-phenyl',
+      'p-methyl-, p-bromo-phenyl',
+    ],
+    [
+      'ab Seite A4 <jats:named-content content-type="attribution">(Foto: PROJEKT PRO)</jats:named-content>.',
+      'ab Seite A4 (Foto: PROJEKT PRO).',
+    ],
+    [
+      'the parties involved (<jats:xref>Meares 2016</jats:xref>, <jats:xref>2018</jats:xref>). The',
+      'the parties involved (Meares 2016, 2018). The',
+    ],
+    [
+      'linguistic evidence for<jats:xref>Malešević</jats:xref>claim',
+      'linguistic evidence for Malešević claim',
+    ],
+    ['discourse analyses.<jats:xref>1</jats:xref>', 'discourse analyses. 1'],
+    ['in <jats:underline>reverse</jats:underline>, then', 'in reverse, then'],
+  ])('leaves a word boundary: %j', (raw, expected) => {
+    expect(normalizeMarkupText(raw)).toBe(expected);
   });
 });
 
