@@ -298,11 +298,13 @@ const TITLE_CASED_NAME = /^(?:[\w.-]+:)?([A-Z][a-z][\w.-]*)/;
  * Lower the capital a title-casing style put inside a word. It capitalizes the letter after every
  * tag, so `<scp>K</scp>azakhstan’s` arrives as `<Scp>K</Scp>Azakhstan’s` and would read
  * `KAzakhstan’s` once the tag comes out, and `<scp>NGO</scp>s` as `NGO S`. Only a tag whose own
- * name the style re-cased says that it did: after `<scp>D</scp>NA` or `<scp>M</scp>cConst` every letter is as it was deposited.
+ * name the style re-cased says that it did: after `<scp>D</scp>NA` or `<scp>M</scp>cConst` every
+ * letter is as it was deposited.
  */
 function lowerStyledCapitals(text: string): string {
   const read = smallCapsReader(text);
-  const letters: number[] = [];
+  let lowered = '';
+  let resume = 0;
   for (const match of text.matchAll(ANY_TAG)) {
     const [source, close, tag, escapedClose, escapedTag] = match;
     const body = tag ?? escapedTag ?? '';
@@ -322,13 +324,9 @@ function lowerStyledCapitals(text: string): string {
     if (!boundary || boundary.settled) continue;
     const { start, end } = boundary;
     const isInside = isStyledCapital(text, end) && continuesCapital(text, start, end);
-    if (isInside || (isClose && completesSmallCaps(text, start, end))) letters.push(end);
-  }
-  let lowered = '';
-  let resume = 0;
-  for (const at of letters) {
-    lowered += text.slice(resume, at) + text.charAt(at).toLowerCase();
-    resume = at + 1;
+    if (!isInside && !(isClose && completesSmallCaps(text, start, end))) continue;
+    lowered += text.slice(resume, end) + text.charAt(end).toLowerCase();
+    resume = end + 1;
   }
   return lowered + text.slice(resume);
 }
