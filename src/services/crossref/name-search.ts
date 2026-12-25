@@ -9,12 +9,7 @@
  */
 
 import type { Context } from '@cyanheads/mcp-ts-core';
-import {
-  bestEffort,
-  type CrossrefClient,
-  REQUEST_DEADLINE_MS,
-  type RequestScope,
-} from './crossref-client.js';
+import { bestEffort, type CrossrefClient, type RequestScope } from './crossref-client.js';
 import { checkNames, NAME_READ_ROWS, type NameChecks } from './name-checks.js';
 import { FUNDER_SPELLING, JOURNAL_SPELLING, type NameSpelling, respellings } from './name-query.js';
 import { funderEntry, journalEntry, type NameEntry } from './name-records.js';
@@ -160,7 +155,7 @@ async function searchByName<T>(
     const precedesWorks = mustIdentify && page.totalResults === 1;
     const deadline = scope.deadline && {
       ...scope.deadline,
-      endsAt: scope.deadline.endsAt - (precedesWorks ? REQUEST_DEADLINE_MS : 0),
+      endsAt: scope.deadline.endsAt - (precedesWorks ? client.requestDeadlineMs : 0),
     };
     const checks = await checkNames(
       {

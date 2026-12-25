@@ -60,7 +60,7 @@ export const HTML_PAGE = /^\s*<(!DOCTYPE\s+html|html[\s>])/i;
  * buys one full attempt. A tool call that chains requests bounds them together as well
  * (`CALL_DEADLINE_MS`), since two of these already come close to the 60 s an MCP client waits.
  */
-export const REQUEST_DEADLINE_MS = 25_000;
+const REQUEST_DEADLINE_MS = 25_000;
 
 /**
  * The most all the Crossref requests of one tool call may take together, for a call that opens a

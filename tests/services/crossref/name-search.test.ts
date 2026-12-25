@@ -11,7 +11,7 @@
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createFetchMock, createMockContext } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { entityList, hang } from '../../helpers/crossref-responses.js';
+import { answerAfter, entityList, hang, workList } from '../../helpers/crossref-responses.js';
 
 vi.mock('@/config/server-config.js', () => ({
   getServerConfig: vi.fn().mockReturnValue({
@@ -22,6 +22,7 @@ vi.mock('@/config/server-config.js', () => ({
   }),
 }));
 
+import { getServerConfig } from '@/config/server-config.js';
 import { CrossrefService } from '@/services/crossref/crossref-service.js';
 import { identifiesOne, type NameSearchOptions } from '@/services/crossref/name-search.js';
 
@@ -869,6 +870,34 @@ describe('a side request Crossref fails', () => {
     caller.abort();
     await outcome;
     expect(http.calls).toHaveLength(2);
+  });
+
+  it('leaves the works list one whole request under a raised CROSSREF_TIMEOUT_MS', async () => {
+    vi.mocked(getServerConfig).mockReturnValueOnce({
+      mailto: undefined,
+      baseUrl: 'https://api.crossref.test',
+      timeoutMs: 40_000,
+      clampLimits: true,
+      normalizeInputs: true,
+    });
+    service = new CrossrefService();
+    const lone = journal('Women’s Philosophy Review', '1369-4324');
+    crossrefHolds({ 'Women’s Review': [lone], 'Women s Review': hang });
+    http.route({
+      match: /^https:\/\/api\.crossref\.test\/works\?/,
+      respond: answerAfter(39_000, () => workList([{ DOI: '10.1000/a' }])),
+    });
+
+    const ctx = createMockContext();
+    const scope = { deadline: service.openCall() };
+    const works = service
+      .searchJournals({ query: 'Women’s Review', rows: 10, mustIdentify: true }, ctx, scope)
+      .then(() => service.getJournalWorks(['1369-4324'], { rows: 10, offset: 0 }, ctx, scope))
+      .catch((err: unknown) => err);
+    await vi.advanceTimersByTimeAsync(50_000);
+
+    expect(queries()).toContain('Women s Review');
+    expect(await works).toMatchObject({ totalResults: 1, items: [{ DOI: '10.1000/a' }] });
   });
 
   it('still fails the call when the query as typed is what fails', async () => {
