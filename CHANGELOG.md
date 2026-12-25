@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.7.0](changelog/0.7.x/0.7.0.md) — 2026-12-25 · ⚠️ Breaking
+
+Returns every title of a work deposited in several languages, keeps words and symbols whole at small-caps tags, finds journal and funder names under other apostrophe spellings, and refuses include_works when another spelling holds another record.
+
 ## [0.6.1](changelog/0.6.x/0.6.1.md) — 2026-12-21
 
 Adds record fields, funderLimit, and update records on citations; fixes numbered citation styles, citation markup, and journal and funder name searches; and reads DOIs as pasted.

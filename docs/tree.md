@@ -1,6 +1,6 @@
 # crossref-mcp-server - Directory Structure
 
-Generated on: 2026-12-21 22:59:07
+Generated on: 2026-12-25 20:15:00
 
 ```text
 crossref-mcp-server/
@@ -30,6 +30,7 @@ crossref-mcp-server/
 │   ├── 0.4.x/
 │   ├── 0.5.x/
 │   ├── 0.6.x/
+│   ├── 0.7.x/
 │   └── template.md
 ├── docs/
 │   ├── design.md
@@ -201,10 +202,14 @@ crossref-mcp-server/
 │   │       ├── doi-registry.ts
 │   │       ├── doi.ts
 │   │       ├── html-entities.ts
+│   │       ├── inline-separator.ts
 │   │       ├── link-text.ts
+│   │       ├── markup-elements.ts
 │   │       ├── markup-text.ts
 │   │       ├── mathml.ts
+│   │       ├── name-checks.ts
 │   │       ├── name-query.ts
+│   │       ├── name-records.ts
 │   │       ├── name-search.ts
 │   │       ├── paging.ts
 │   │       ├── published-versions.ts
