@@ -1,13 +1,13 @@
 /**
- * @fileoverview The works naming a preprint in `has-preprint`: one more Crossref request after a
- * preprint's record, one attempt in a timeout window of its own.
+ * @fileoverview The works naming a preprint in `has-preprint`: a side request after the
+ * preprint's record, which stands without it.
  * @module services/crossref/published-versions
  */
 
 import { type Context, z } from '@cyanheads/mcp-ts-core';
-import { JsonRpcErrorCode, McpError, requestCancelled } from '@cyanheads/mcp-ts-core/errors';
 import { logger, withExtra } from '@cyanheads/mcp-ts-core/utils';
-import { type CrossrefClient, causeOf, type RequestScope } from './crossref-client.js';
+import { bestEffort, type CrossrefClient, type RequestScope } from './crossref-client.js';
+import { worksPath } from './works-query.js';
 
 /**
  * How many works the published-version lookup reads. A preprint is named by one article in
@@ -53,14 +53,10 @@ export type PublishedVersionsLookup =
  * lowercased `raw.DOI` and a mixed-case caller spelling; all distinct spellings are ORed in
  * one `/works` request.
  *
- * Best effort, as the registry lookup is: one attempt with no retry, inside one
- * `CROSSREF_TIMEOUT_MS` window of its own composed with the caller's signal, so the call ends
- * within its record read plus one window. Any failure to get a readable answer — a timeout, a
- * network error, any 4xx or 5xx, a body that is HTML, empty, not JSON, or not a works list — is
- * `failed`, which is not an empty answer. Two failures are not absorbed: a 429, whose wait is
- * the caller's next move, and the caller's cancellation, which a caller already gone hears
- * without a request being sent. A failure is logged with its URL through the Pino-only
- * `logger`, as `request()` logs one.
+ * A side request (`RequestScope.sideRequest`), so the call ends within its record read plus one
+ * `CROSSREF_TIMEOUT_MS`. Any failure to get a readable answer — a timeout, a network error, any 4xx
+ * or 5xx, a 429 that does not clear in time, a body that is HTML, empty, not JSON, or not a works
+ * list — is `failed`, which is not an empty answer. The caller's cancellation is thrown.
  */
 export async function getPublishedVersions(
   client: CrossrefClient,
@@ -77,32 +73,18 @@ export async function getPublishedVersions(
     rows: String(PUBLISHED_VERSION_ROWS),
     select: 'DOI,type,title',
   });
-  const url = `${client.baseUrl}/works?${params}`;
-  const cancelled = (cause: unknown) =>
-    requestCancelled('Crossref published-version lookup cancelled by caller.', undefined, {
-      cause,
-    });
-  if (ctx.signal.aborted) throw cancelled(ctx.signal.reason);
-
-  using deadline = client.openWindow(ctx, scope);
-  let body: unknown;
-  try {
-    body = await client.attempt<unknown>(url, client.userAgent, deadline, ctx);
-  } catch (err) {
-    if (ctx.signal.aborted) throw cancelled(err);
-    logger.warning(
-      'Crossref published-version lookup failed',
-      withExtra(ctx, { url, cause: causeOf(err) }),
-    );
-    if (err instanceof McpError && err.code === JsonRpcErrorCode.RateLimited) throw err;
-    return { kind: 'failed' };
-  }
+  const path = worksPath('/works', params);
+  const body = await bestEffort(
+    client.request<unknown>(path, ctx, { ...scope, sideRequest: true }),
+    ctx,
+  );
+  if (body === undefined) return { kind: 'failed' };
 
   const parsed = PublishedVersionsSchema.safeParse(body);
   if (!parsed.success) {
     logger.warning(
       'Crossref published-version lookup failed',
-      withExtra(ctx, { url, cause: 'The body is not a works list.' }),
+      withExtra(ctx, { url: `${client.baseUrl}${path}`, cause: 'The body is not a works list.' }),
     );
     return { kind: 'failed' };
   }

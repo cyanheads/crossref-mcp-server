@@ -16,6 +16,7 @@ import {
   noMatchNotice,
   renderNotice,
 } from '@/mcp-server/tools/name-search-notice.js';
+import type { OtherSpelling } from '@/services/crossref/name-checks.js';
 import type { ListSearchResult } from '@/services/crossref/name-search.js';
 import { renderedText } from '../helpers/content.js';
 import { textOf } from '../helpers/crossref-responses.js';
@@ -23,6 +24,29 @@ import { textOf } from '../helpers/crossref-responses.js';
 const page = (over: Partial<ListSearchResult<unknown>> = {}): ListSearchResult<unknown> => ({
   totalResults: 0,
   items: [],
+  ...over,
+});
+
+const listedAs = (name: string | undefined, position: number, id?: string) => ({
+  name,
+  alternateNames: [],
+  id,
+  identity: id === undefined ? [] : [id],
+  position,
+});
+
+/** A spelling Crossref answered for with `totalResults` matches. */
+const held = (
+  query: string,
+  totalResults: number,
+  over: Partial<Extract<OtherSpelling, { kind: 'read' }>> = {},
+): OtherSpelling => ({
+  kind: 'read',
+  query,
+  totalResults,
+  repeats: 0,
+  records: [],
+  exact: [],
   ...over,
 });
 
@@ -44,21 +68,27 @@ describe('nameSearchNotices', () => {
     expect(nameSearchNotices('funder', undefined, page({ totalResults: 1 }))).toEqual([]);
   });
 
-  it('names the query that matched, and the spelling whose titles it leaves out', () => {
-    const respelling = {
-      kind: 'matched',
-      query: 'Women’s Health',
-      apart: ['Women s Health'],
-    } as const;
-    expect(
-      nameSearchNotices('journal', "Women's Health", page({ totalResults: 33, respelling })),
-    ).toEqual([
-      '"Women\'s Health" matched nothing as typed, so "Women’s Health" was searched. Titles registered as "Women s Health" are listed separately.',
+  it('names the query that matched, and the spellings whose titles it leaves out', () => {
+    const respelling = { kind: 'matched', query: 'Women’s Health' } as const;
+    const unread = (...queries: string[]) =>
+      queries.map((query) => ({ kind: 'unread', query }) as const);
+    const said = (spellings: OtherSpelling[]) =>
+      nameSearchNotices('journal', "Women's Health", page({ respelling, spellings }));
+
+    expect(said(unread('Womenʼs Health'))).toEqual([
+      '"Women\'s Health" matched nothing as typed, so "Women’s Health" was searched.',
+      'Titles registered as "Womenʼs Health" were not searched.',
     ]);
+    expect(said(unread('Womens Health', 'Womenʼs Health'))[1]).toBe(
+      'Titles registered as "Womens Health" or "Womenʼs Health" were not searched.',
+    );
+    expect(said(unread('Women s Health', 'Womens Health', 'Womenʼs Health'))[1]).toBe(
+      'Titles registered as "Women s Health", "Womens Health", or "Womenʼs Health" were not searched.',
+    );
   });
 
   it('stops at the query that matched when no other spelling is left', () => {
-    const respelling = { kind: 'matched', query: 'US Department of Energy', apart: [] } as const;
+    const respelling = { kind: 'matched', query: 'US Department of Energy' } as const;
     expect(
       nameSearchNotices(
         'funder',
@@ -114,7 +144,7 @@ describe('nameSearchNotices', () => {
       'Science\n &  Nature',
       page({
         totalResults: 300,
-        respelling: { kind: 'matched', query: 'Science Nature', apart: [] },
+        respelling: { kind: 'matched', query: 'Science Nature' },
         exact: { kind: 'found', matches: [SCIENCE] },
       }),
     );
@@ -123,47 +153,135 @@ describe('nameSearchNotices', () => {
       '"Science" (ISSN 0036-8075) is match 164 — pass issn to read it.',
     ]);
   });
+
+  describe('on what another spelling holds', () => {
+    const CURLY = 'Women’s Health';
+    const SPACED = 'Women s Health';
+    const said = (spelling: OtherSpelling, over: Partial<ListSearchResult<unknown>> = {}) =>
+      nameSearchNotices(
+        'journal',
+        CURLY,
+        page({ totalResults: 33, spellings: [spelling], ...over }),
+      );
+
+    it('holds "none is titled so" to the spelling that was searched', () => {
+      const unread = { kind: 'unread', query: 'Womens Health' } as const;
+      expect(said(unread, { exact: { kind: 'none' } })[0]).toBe(
+        'None of the 33 journals that "Women’s Health" matched is titled exactly that.',
+      );
+      const respelling = { kind: 'matched', query: SPACED } as const;
+      expect(said(unread, { exact: { kind: 'none' }, respelling })[1]).toBe(
+        'None of the 33 journals that "Women s Health" matched is titled exactly "Women’s Health".',
+      );
+    });
+
+    it('gives the exact record there, its place in that list, and the input that reads it', () => {
+      const exact = [{ position: 3, name: SPACED, id: '1745-5057' }];
+      expect(said(held(SPACED, 69, { exact }))).toEqual([
+        '"Women s Health" matches 69 journals, listed separately: "Women s Health" (ISSN 1745-5057) is match 3 — pass issn to read it.',
+      ]);
+    });
+
+    it('gives no advice to pass issn for an exact record registered without one', () => {
+      const exact = [
+        { position: 1, name: SPACED, id: undefined },
+        { position: 3, name: SPACED, id: '1745-5057' },
+      ];
+      expect(said(held(SPACED, 69, { exact }))).toEqual([
+        '"Women s Health" matches 69 journals, listed separately: "Women s Health" (ISSN 1745-5057) is match 3 — pass issn to read it.',
+        '"Women s Health" (no ISSN registered) is match 1.',
+      ]);
+    });
+
+    it.each([
+      [69, 69, 'matches 69 journals, listed separately; none is titled exactly that.'],
+      [1, 1, 'matches 1 journal, listed separately; it is not titled exactly that.'],
+      [
+        271,
+        200,
+        'matches 271 journals, listed separately; none of the first 200 is titled exactly that.',
+      ],
+    ])(
+      'says of %i records, %i of them read, that none is the one named',
+      (total, read, sentence) => {
+        const records = Array.from({ length: read }, (_, i) => listedAs(`Other ${i}`, i + 1));
+        expect(said(held(SPACED, total, { records }))).toEqual([`"Women s Health" ${sentence}`]);
+      },
+    );
+
+    it('says nothing of a spelling that adds no record', () => {
+      expect(said(held(SPACED, 0))).toEqual([]);
+      expect(said(held(SPACED, 2, { repeats: 2 }))).toEqual([]);
+    });
+
+    it('says which spellings went unanswered, and what that leaves open', () => {
+      const spellings = [
+        { kind: 'unanswered', query: SPACED },
+        { kind: 'unread', query: 'Womenʼs Health' },
+        { kind: 'unanswered', query: 'Womens Health' },
+      ] as const;
+      expect(nameSearchNotices('funder', CURLY, page({ spellings }))).toEqual([
+        '"Women s Health" and "Womens Health" could not be checked because Crossref gave no usable answer in time, so another funder may be registered under one of those spellings.',
+        'Names registered as "Womenʼs Health" were not searched.',
+      ]);
+    });
+  });
 });
 
 describe('noMatchNotice', () => {
+  const NEEDS =
+    'Accents and apostrophes must match the registered title, and an abbreviation may not match the word it stands for: write "Journal", not "J". A shorter title matches more journals.';
+
   it('says what a name has to match when there was nothing to respell', () => {
     const none = page({ respelling: { kind: 'unmatched', tried: [] } });
-    expect(noMatchNotice('journal', none)).toBe(
-      'No journals matched the query. Accents and apostrophes must match the registered title, and an abbreviation may not match the word it stands for: write "Journal", not "J". A shorter title matches more journals.',
+    expect(noMatchNotice('journal', 'Childrens Zzz', none)).toBe(
+      `No journals matched the query. ${NEEDS}`,
     );
-    expect(noMatchNotice('funder', none)).toBe(
+    expect(noMatchNotice('funder', 'Zzz', none)).toBe(
       'No funders matched the query. Accents and apostrophes must match the registered name, and an abbreviation may not match the word it stands for: write "National", not "Natl". A shorter name matches more funders.',
     );
-    expect(noMatchNotice('journal', page())).toBe(noMatchNotice('journal', none));
+    expect(noMatchNotice('journal', undefined, page())).toBe(
+      `No journals matched the query. ${NEEDS}`,
+    );
   });
 
   it('names the respellings that matched nothing either', () => {
-    const respelling = {
-      kind: 'unmatched',
-      tried: ['Women’s Zzz', 'Women s Zzz'],
-    } as const;
-    expect(noMatchNotice('journal', page({ respelling }))).toBe(
-      'No journals matched the query. "Women’s Zzz" and "Women s Zzz" matched nothing either. Accents and apostrophes must match the registered title, and an abbreviation may not match the word it stands for: write "Journal", not "J". A shorter title matches more journals.',
+    const respelling = { kind: 'unmatched', tried: ['Zzz Xxx', 'US Zzz Xxx'] } as const;
+    expect(noMatchNotice('journal', 'U.S. Zzz & Xxx', page({ respelling }))).toBe(
+      `No journals matched the query. "Zzz Xxx" and "US Zzz Xxx" matched nothing either. ${NEEDS}`,
     );
   });
 
+  it('gives no advice on an apostrophe that was tried every way', () => {
+    const tried = ['Women’s Zzz', 'Women s Zzz', 'Womens Zzz', 'Womenʼs Zzz'];
+    for (const query of ["Women's Zzz", 'Women s Zzz']) {
+      expect(
+        noMatchNotice('journal', query, page({ respelling: { kind: 'unmatched', tried } })),
+      ).toBe(
+        'No journals matched the query. "Women’s Zzz", "Women s Zzz", "Womens Zzz", and "Womenʼs Zzz" matched nothing either. Accents must match the registered title, and an abbreviation may not match the word it stands for: write "Journal", not "J". A shorter title matches more journals.',
+      );
+    }
+  });
+
   it('leaves the answer open for a respelling Crossref did not answer', () => {
-    expect(
-      noMatchNotice(
-        'funder',
-        page({ respelling: { kind: 'unchecked', query: 'US Energy', tried: [] } }),
-      ),
-    ).toBe(
-      'No funders matched the query. "US Energy", the same name respelled, could not be checked because Crossref did not answer, so it may still match. Call again to check it.',
+    const unchecked = (query: string, untried: string[], tried: string[]) =>
+      page({ respelling: { kind: 'unchecked', query, untried, tried } });
+
+    expect(noMatchNotice('funder', 'U.S. Energy', unchecked('US Energy', [], []))).toBe(
+      'No funders matched the query. "US Energy", the same name respelled, could not be checked because Crossref gave no usable answer in time, so it may still match. Call again to check it.',
     );
     expect(
       noMatchNotice(
         'journal',
-        page({ respelling: { kind: 'unchecked', query: 'Women s Zzz', tried: ['Women’s Zzz'] } }),
+        "Women's Zzz",
+        unchecked('Women s Zzz', ['Womens Zzz', 'Womenʼs Zzz'], ['Women’s Zzz']),
       ),
     ).toBe(
-      'No journals matched the query. "Women’s Zzz" matched nothing either. "Women s Zzz", the same title respelled, could not be checked because Crossref did not answer, so it may still match. Call again to check it.',
+      'No journals matched the query. "Women’s Zzz" matched nothing either. "Women s Zzz", the same title respelled, could not be checked because Crossref gave no usable answer in time, and "Womens Zzz" and "Womenʼs Zzz" were not tried after it, so one of them may still match. Call again to check them.',
     );
+    expect(
+      noMatchNotice('journal', "Women's Zzz", unchecked('Womens Zzz', ['Womenʼs Zzz'], [])),
+    ).toContain('and "Womenʼs Zzz" was not tried after it');
   });
 });
 
@@ -174,7 +292,7 @@ describe('ambiguousMatch', () => {
       { title: 'Nature &amp; Culture', 'ISSN-L': '1558-6073', ISSN: ['1558-5468'] },
       { ISSN: [] },
     ];
-    expect(ambiguousMatch('journal', 'Nature', page({ totalResults: 3, items }))).toEqual({
+    expect(ambiguousMatch('journal', 'Nature', page({ totalResults: 3, items }), 10)).toEqual({
       message:
         'include_works requires an unambiguous journal. The query matched 3 journals: "Nature" (0028-0836), "Nature & Culture" (1558-6073), "(untitled)" (no ISSN registered). Re-run with issn set to one of those ISSNs to fetch its works.',
       data: {
@@ -188,11 +306,41 @@ describe('ambiguousMatch', () => {
     });
   });
 
+  it('names the works search instead of an ISSN to re-run with when no candidate has one', () => {
+    const found = page({
+      totalResults: 1,
+      items: [{ title: 'Annals of Women\u2019s Rights Law' }],
+      spellings: [
+        {
+          kind: 'read',
+          query: 'Women s Rights',
+          totalResults: 1,
+          repeats: 0,
+          records: [
+            {
+              position: 1,
+              name: 'Review of Women s Rights Practice',
+              alternateNames: [],
+              id: undefined,
+              identity: [],
+            },
+          ],
+          exact: [],
+        },
+      ],
+    });
+    const { message } = ambiguousMatch('journal', 'Women\u2019s Rights', found, 10);
+    expect(message).toContain(
+      '"Review of Women s Rights Practice" (no ISSN registered). None of those has an ISSN registered, so none has a works list to fetch: narrow the query, or call crossref_search_works with queryContainerTitle set to the journal title.',
+    );
+    expect(message).not.toContain('Re-run with issn');
+  });
+
   it('adds the exact match below the page to the message and the candidates', () => {
     const items = [{ title: 'ScienceAsia', ISSN: ['1513-1874'] }];
     const exact = { kind: 'found', matches: [SCIENCE] } as const;
     expect(
-      ambiguousMatch('journal', 'Science', page({ totalResults: 16_696, items, exact })),
+      ambiguousMatch('journal', 'Science', page({ totalResults: 16_696, items, exact }), 1),
     ).toEqual({
       message:
         'include_works requires an unambiguous journal. The query matched 16696 journals; this page lists 1: "ScienceAsia" (1513-1874). Exact title: "Science" (ISSN 0036-8075) is match 164. Re-run with issn set to one of those ISSNs, or narrow the query if the journal you want is not among them, to fetch its works.',
@@ -221,6 +369,7 @@ describe('ambiguousMatch', () => {
       'funder',
       'NIH',
       page({ totalResults: 127, items, exact }),
+      2,
     );
 
     expect(data.candidates).toEqual([
@@ -232,13 +381,162 @@ describe('ambiguousMatch', () => {
     );
   });
 
+  describe('of a lone match, for what another spelling holds', () => {
+    const LONE = { title: 'Women’s Philosophy Review', ISSN: ['1369-4324'] };
+    const refuseAt = (rows: number, ...spellings: OtherSpelling[]) =>
+      ambiguousMatch(
+        'journal',
+        'Women’s Review',
+        page({ totalResults: 1, items: [LONE], spellings }),
+        rows,
+      );
+    const refuse = (...spellings: OtherSpelling[]) => refuseAt(10, ...spellings);
+    const HISTORY = listedAs('Women s History Review', 1, '0961-2025');
+    const BARE = listedAs(undefined, 2);
+
+    it('lists every record found, under the spelling that holds it', () => {
+      expect(
+        refuse(
+          held('Women s Review', 2, { records: [HISTORY, BARE] }),
+          held('Womens Review', 0),
+          held('Womenʼs Review', 1, {
+            records: [listedAs('Womenʼs Review of Books', 1, '0738-1433')],
+          }),
+        ),
+      ).toEqual({
+        message:
+          'include_works requires an unambiguous journal. The query matched 1 journal: "Women’s Philosophy Review" (1369-4324). "Women s Review" matches 2 journals: "Women s History Review" (0961-2025), "(untitled)" (no ISSN registered). "Womenʼs Review" matches 1 journal: "Womenʼs Review of Books" (0738-1433). Re-run with issn set to one of those ISSNs to fetch its works.',
+        data: {
+          candidates: [
+            { title: 'Women’s Philosophy Review', issn: '1369-4324' },
+            { title: 'Women s History Review', issn: '0961-2025', query: 'Women s Review' },
+            { title: '(untitled)', query: 'Women s Review' },
+            { title: 'Womenʼs Review of Books', issn: '0738-1433', query: 'Womenʼs Review' },
+          ],
+          matchedTotal: 4,
+        },
+      });
+    });
+
+    it('says when a spelling matches more than it lists, and points at narrowing', () => {
+      const { message, data } = refuse(
+        held('Women s Review', 271, { records: [HISTORY], repeats: 1 }),
+      );
+      expect(message).toContain(
+        '"Women s Review" matches 271 journals; this lists 1 of them: "Women s History Review" (0961-2025).',
+      );
+      expect(message).toContain('or narrow the query if the journal you want is not among them,');
+      expect(data.matchedTotal).toBe(271);
+    });
+
+    it('lists the first rows of a spelling, and every exact record past them', () => {
+      const records = [
+        listedAs('Women s History Review', 1, '0961-2025'),
+        listedAs('Women s Studies Review', 2, '1466-9005'),
+        listedAs('Women s Law Review', 3, '1532-7337'),
+        listedAs('Women s Review', 4, '0000-0004'),
+      ];
+      const exact = [{ position: 4, name: 'Women s Review', id: '0000-0004' }];
+      const { message, data } = refuseAt(1, held('Women s Review', 4, { records, exact }));
+      expect(message).toContain(
+        '"Women s Review" matches 4 journals; this lists 2 of them: "Women s History Review" (0961-2025), "Women s Review" (0000-0004). Exact title: "Women s Review" (ISSN 0000-0004) is match 4 for "Women s Review". Re-run with issn set to one of those ISSNs, or narrow the query if the journal you want is not among them, to fetch its works.',
+      );
+      expect(data).toEqual({
+        candidates: [
+          { title: 'Women’s Philosophy Review', issn: '1369-4324' },
+          { title: 'Women s History Review', issn: '0961-2025', query: 'Women s Review' },
+          { title: 'Women s Review', issn: '0000-0004', match: 4, query: 'Women s Review' },
+        ],
+        matchedTotal: 5,
+      });
+    });
+
+    it('sends no one to an ISSN it does not list', () => {
+      const bare = { title: 'Women’s Philosophy Review' };
+      const { message, data } = ambiguousMatch(
+        'journal',
+        'Women’s Review',
+        page({
+          totalResults: 1,
+          items: [bare],
+          spellings: [held('Women s Review', 2, { records: [BARE, HISTORY] })],
+        }),
+        1,
+      );
+      expect(message).not.toContain('Re-run with issn');
+      expect(data.recovery?.hint).toContain('None of those has an ISSN registered');
+    });
+
+    it('marks the exact record and its place in that list, and leaves the unread out', () => {
+      const exact = [{ position: 1, name: 'Women s Review', id: '0961-2025' }];
+      const { message, data } = refuse(
+        held('Women s Review', 1, { records: [listedAs('Women s Review', 1, '0961-2025')], exact }),
+        { kind: 'unread', query: 'Womens Review' },
+      );
+      expect(message).toContain(
+        'Exact title: "Women s Review" (ISSN 0961-2025) is match 1 for "Women s Review". Re-run with issn',
+      );
+      expect(message).not.toContain('Womens Review');
+      expect(data.candidates[1]).toEqual({
+        title: 'Women s Review',
+        issn: '0961-2025',
+        match: 1,
+        query: 'Women s Review',
+      });
+    });
+
+    it('says which spelling went unanswered', () => {
+      const { message } = refuse(
+        { kind: 'unanswered', query: 'Women s Review' },
+        held('Womens Review', 1, { records: [HISTORY] }),
+      );
+      expect(message).toContain(
+        '"Women s Review" could not be checked because Crossref gave no usable answer in time, so another journal may be registered under that spelling. Re-run with issn set to one of those ISSNs, or narrow the query if the journal you want is not among them, to fetch its works.',
+      );
+    });
+  });
+
+  it('counts another spelling, and lists only its exact record, beside several matches', () => {
+    const items = [{ title: 'Women’s Health Bulletin', ISSN: ['2345-5136'] }];
+    const spaced = listedAs('Women s Health', 3, '1745-5057');
+    const { message, data } = ambiguousMatch(
+      'journal',
+      'Women’s Health',
+      page({
+        totalResults: 33,
+        items,
+        exact: { kind: 'none' },
+        spellings: [
+          held('Women s Health', 69, {
+            records: [listedAs('BMC Women s Health', 1, '1472-6874'), spaced],
+            exact: [{ position: 3, name: 'Women s Health', id: '1745-5057' }],
+          }),
+          { kind: 'unread', query: 'Womens Health' },
+        ],
+      }),
+      1,
+    );
+
+    expect(message).toBe(
+      'include_works requires an unambiguous journal. The query matched 33 journals; this page lists 1: "Women’s Health Bulletin" (2345-5136). "Women s Health" matches 69 journals, listed separately. Exact title: "Women s Health" (ISSN 1745-5057) is match 3 for "Women s Health". Re-run with issn set to one of those ISSNs, or narrow the query if the journal you want is not among them, to fetch its works.',
+    );
+    expect(data).toEqual({
+      candidates: [
+        { title: 'Women’s Health Bulletin', issn: '2345-5136' },
+        { title: 'Women s Health', issn: '1745-5057', match: 3, query: 'Women s Health' },
+      ],
+      matchedTotal: 102,
+    });
+  });
+
   it('opens on the respelling, which no notice reaches the caller to say', () => {
-    const respelling = { kind: 'matched', query: 'Women’s Health', apart: [] } as const;
+    const respelling = { kind: 'matched', query: 'Women’s Health' } as const;
     const items = [{ title: 'Women’s Health Bulletin', ISSN: ['2345-5136'] }];
     const { message } = ambiguousMatch(
       'journal',
       "Women's Health",
       page({ totalResults: 33, items, respelling }),
+      1,
     );
     expect(message).toMatch(
       /^"Women's Health" matched nothing as typed, so "Women’s Health" was searched\. include_works requires/,
@@ -312,6 +610,7 @@ describe('a deposited title on both surfaces', () => {
       'journal',
       TITLE,
       page({ totalResults: 2, items: [{ title: TITLE, ISSN: ['0360-3016'] }] }),
+      1,
     );
     const result = await runToolContract(wired, { refusal: message });
     expect(result.structuredContent).toMatchObject({ error: { message } });

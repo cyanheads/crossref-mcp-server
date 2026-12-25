@@ -16,7 +16,7 @@ import type { NamedKind } from '@/mcp-server/tools/name-search-notice.js';
 import type { fitWindow } from '@/mcp-server/tools/page-size.js';
 import { createdFields, createdInList, projectCreated } from '@/mcp-server/tools/work-dates.js';
 import {
-  originalTitleListLine,
+  furtherTitleListLines,
   projectTitles,
   titleFields,
   titleInList,
@@ -78,11 +78,10 @@ export function worksListLines(
     ...rows.flatMap((w) => {
       const date = w.published?.year !== undefined ? ` (${formatDateParts(w.published)})` : '';
       const cited = w.isReferencedByCount !== undefined ? ` | Cited: ${w.isReferencedByCount}` : '';
-      const originalTitle = originalTitleListLine(w);
       return [
         `- **${titleInList(w)}**${date}${cited}`,
         `  DOI: ${w.doi}${w.type ? ` | Type: ${w.type}` : ''}${createdInList(w)}`,
-        ...(originalTitle ? [originalTitle] : []),
+        ...furtherTitleListLines(w),
       ];
     }),
   ];

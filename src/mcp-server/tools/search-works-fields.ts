@@ -10,14 +10,14 @@ import { ROWS_CEILING, SEARCH_WORKS_ROWS_CAP } from '@/mcp-server/tools/page-siz
 import type { RawCrossrefWork } from '@/services/crossref/types.js';
 
 /**
- * Names a page carries when `fields` names none, each with the output field it fills. A raw key
+ * Names a page carries when `fields` names none, each with the output it fills. A raw key
  * the summary's projection starts reading joins this table or the opt-in one in the same change:
  * absent from both, the key reads as absent on every record.
  */
 const DEFAULT_FIELDS = {
   DOI: 'doi',
-  title: 'title',
-  subtitle: 'subtitle',
+  title: 'title and titles',
+  subtitle: 'subtitle and subtitles',
   'original-title': 'originalTitle',
   type: 'type',
   author: 'authors and authorCount',
@@ -107,7 +107,7 @@ export function listOf(names: readonly string[], conjunction: 'and' | 'or' = 'an
   return `${names.slice(0, -1).join(', ')}, ${conjunction} ${names.at(-1)}`;
 }
 
-/** `DOI → doi, title → title, …`; names filling one output field share an entry. */
+/** `DOI → doi, title → title and titles, …`; names filling the same output share an entry. */
 export const FIELD_OUTPUTS = (() => {
   const outputs = [
     ...Object.entries(DEFAULT_FIELDS),

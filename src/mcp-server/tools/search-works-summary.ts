@@ -49,7 +49,7 @@ import {
 import { locatorFields, locatorLine, projectLocators } from '@/mcp-server/tools/work-locators.js';
 import { groupRelations, RelationSchema, relationLine } from '@/mcp-server/tools/work-relations.js';
 import {
-  originalTitleLine,
+  furtherTitleLines,
   projectContainerTitles,
   projectSubtitle,
   projectTitles,
@@ -278,7 +278,7 @@ export function workSummaryLines(w: WorkSummary): string[] {
   const lines = [`### ${titleHeading(w)}`];
   for (const line of [
     subtitleLine(w),
-    originalTitleLine(w),
+    ...furtherTitleLines(w),
     `**DOI:** ${w.doi}${w.type ? ` | **Type:** ${w.type}` : ''}`,
     w.published?.year && `**Published:** ${formatDateParts(w.published)}`,
     approvedLine(w),

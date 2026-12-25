@@ -5,8 +5,9 @@
  * undeclared key is refused by name instead of being silently dropped on the way to the handler.
  * A tool that ever needs an open argument set opts out explicitly, and this file is what fails
  * when one is opened by accident. The keys a tool declares as aliases are the exception that
- * proves it: `crossref_search_works` takes Crossref's own parameter names, rewritten to the
- * declared key before strict validation, so they reach the handler without being advertised.
+ * proves it: `crossref_search_works` takes Crossref's own parameter names, and a tool that returns
+ * one list takes either name the tools here give its page size, each rewritten to the declared key
+ * before strict validation, so they reach the handler without being advertised.
  * @module tests/tools/input-strictness.test
  */
 
@@ -15,7 +16,13 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createFetchMock, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { blockText } from '../helpers/content.js';
-import { type ToolResult, textOf, workList } from '../helpers/crossref-responses.js';
+import {
+  entityList,
+  singleRecord,
+  type ToolResult,
+  textOf,
+  workList,
+} from '../helpers/crossref-responses.js';
 
 vi.mock('@/config/server-config.js', () => ({
   getServerConfig: vi.fn().mockReturnValue({
@@ -25,7 +32,14 @@ vi.mock('@/config/server-config.js', () => ({
   }),
 }));
 
-import { allToolDefinitions, searchWorksTool } from '@/mcp-server/tools/definitions/index.js';
+import {
+  allToolDefinitions,
+  getReferencesTool,
+  getWorkTool,
+  searchFundersTool,
+  searchJournalsTool,
+  searchWorksTool,
+} from '@/mcp-server/tools/definitions/index.js';
 import { initCrossrefService } from '@/services/crossref/crossref-service.js';
 
 /** The advertised bytes: what a client reads out of `tools/list` for one tool. */
@@ -392,6 +406,7 @@ describe('crossref_search_works accepts Crossref parameter names', () => {
       'query.title',
       'query.author',
       'query.container-title',
+      'limit',
     ]);
     const without = tool(definition.name, definition);
 
@@ -403,4 +418,132 @@ describe('crossref_search_works accepts Crossref parameter names', () => {
       );
     }
   });
+});
+
+/**
+ * The search tools size their page with `rows`, as Crossref does, and `crossref_get_references`
+ * with `limit`. A tool that returns one list has one page size, so either name reaches it.
+ */
+describe('a page size sent under the name another tool gives it', () => {
+  const http = createFetchMock();
+  const JOURNALS = Array.from({ length: 12 }, (_, i) => ({ title: `Journal ${i}`, ISSN: [] }));
+
+  beforeEach(() => {
+    http.reset();
+    http.install();
+    initCrossrefService();
+    http.route(
+      {
+        match: /^https:\/\/api\.crossref\.test\/(journals|funders)\?/,
+        respond: () => entityList(JOURNALS.slice(0, 2), 12),
+      },
+      {
+        match: /\/works\?/,
+        respond: () => workList([{ DOI: '10.1000/a', title: ['A'] }], 40),
+      },
+      {
+        match: /\/works\/10\./,
+        respond: () =>
+          singleRecord({
+            DOI: '10.1000/a',
+            'reference-count': 3,
+            reference: [{ key: 'r1' }, { key: 'r2' }, { key: 'r3' }],
+          }),
+      },
+    );
+  });
+
+  afterEach(() => {
+    http.restore();
+  });
+
+  const sentRows = () =>
+    http.calls.map(({ request }) => new URL(request.url).searchParams.get('rows'));
+
+  it.each([
+    ['crossref_search_works', searchWorksTool, { query: 'q' }],
+    ['crossref_search_journals', searchJournalsTool, { query: 'q' }],
+    ['crossref_search_funders', searchFundersTool, { query: 'q' }],
+  ] as const)('sizes the page of %s sent limit as rows does', async (_name, definition, input) => {
+    const asLimit = await runToolContract(definition, { ...input, limit: 2 } as never);
+    const asRows = await runToolContract(definition, { ...input, rows: 2 } as never);
+
+    expect(asLimit.isError).toBeFalsy();
+    expect(asLimit.structuredContent).toEqual(asRows.structuredContent);
+    expect(textOf(asLimit)).toBe(textOf(asRows));
+    const rows = sentRows();
+    expect(rows[0]).toBe('2');
+    expect(rows.slice(0, rows.length / 2)).toEqual(rows.slice(rows.length / 2));
+  });
+
+  it('sizes the works of a journal, not the journals, when include_works is set', async () => {
+    http.reset();
+    http.route(
+      { match: /\/journals\/0028-0836$/, respond: () => singleRecord({ ISSN: ['0028-0836'] }) },
+      { match: /\/works\?/, respond: () => workList([{ DOI: '10.1000/a', title: ['A'] }], 40) },
+    );
+    const result = await runToolContract(searchJournalsTool, {
+      issn: '0028-0836',
+      include_works: true,
+      limit: 3,
+    } as never);
+
+    expect(result.isError).toBeFalsy();
+    expect(sentRows()).toEqual([null, '3']);
+  });
+
+  it('sizes the page of crossref_get_references sent rows as limit does', async () => {
+    const asRows = await runToolContract(getReferencesTool, { doi: '10.1000/a', rows: 2 } as never);
+    const asLimit = await runToolContract(getReferencesTool, { doi: '10.1000/a', limit: 2 });
+
+    expect((asRows.structuredContent as { references: unknown[] }).references).toHaveLength(2);
+    expect(asRows.structuredContent).toEqual(asLimit.structuredContent);
+    expect(textOf(asRows)).toBe(textOf(asLimit));
+  });
+
+  it('clamps an oversized limit as it does rows', async () => {
+    const result = await runToolContract(searchWorksTool, { query: 'q', limit: 5_000 } as never);
+
+    expect(sentRows()).toEqual(['500']);
+    const { notice } = result.structuredContent as { notice?: string };
+    expect(notice).toContain('rows 5000');
+    expect(textOf(result)).toContain(notice);
+  });
+
+  it.each([
+    ['limit', 'rows', searchWorksTool, { query: 'q' }],
+    ['limit', 'rows', searchJournalsTool, { query: 'q' }],
+    ['limit', 'rows', searchFundersTool, { query: 'q' }],
+    ['rows', 'limit', getReferencesTool, { doi: '10.1000/a' }],
+  ] as const)('refuses %s beside %s, and an impossible one', async (alias, target, tool, input) => {
+    const both = await runToolContract(tool, { ...input, [alias]: 2, [target]: 3 } as never);
+    expect(both.isError).toBe(true);
+    const hint = `${alias} is an alias of ${target}; send one of them, not both.`;
+    expect(textOf(both)).toContain(hint);
+    expect(JSON.stringify(both.structuredContent)).toContain(hint);
+
+    const negative = await runToolContract(tool, { ...input, [alias]: -1 } as never);
+    expect(negative.isError).toBe(true);
+    expect(textOf(negative)).toContain(`Validated ${alias} as ${target}.`);
+    expect(http.calls).toHaveLength(0);
+  });
+
+  /** Its limit counts authors, and `rows: 1` on a DOI lookup reads as one record. */
+  it('still refuses rows on crossref_get_work', async () => {
+    const result = await runToolContract(getWorkTool, { doi: '10.1000/a', rows: 1 } as never);
+
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toContain('rows');
+    expect(http.calls).toHaveLength(0);
+  });
+
+  it.each([searchWorksTool, searchJournalsTool, searchFundersTool, getReferencesTool])(
+    'advertises the same $name inputSchema with and without its alias',
+    (definition) => {
+      const { inputAliases: _, ...rest } = definition;
+      expect(JSON.stringify(advertisedInputSchema(definition))).toBe(
+        JSON.stringify(advertisedInputSchema(tool(rest.name, rest as never) as never)),
+      );
+    },
+  );
 });

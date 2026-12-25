@@ -76,8 +76,8 @@ function probeWork() {
   return {
     DOI: '10.1000/probe',
     type: 'journal-article',
-    title: [DEPOSITED],
-    subtitle: [DEPOSITED],
+    title: [DEPOSITED, `${DEPOSITED} translated`],
+    subtitle: [DEPOSITED, `${DEPOSITED} translated`],
     'original-title': [`${DEPOSITED} original`],
     'container-title': [DEPOSITED, DEPOSITED],
     'edition-number': NORMALIZED,
@@ -297,6 +297,48 @@ describe('the Markdown surface of every tool', () => {
     expect(lines).toContain(`**Original title:** ${ESCAPED} original`);
     expect(lines).toContain(`**Edition:** ${ESCAPED}`);
     expect(lines).toContain(`**Publisher location:** ${ESCAPED}`);
+  });
+
+  /** A title past the first renders on every tool that returns a work's title. */
+  it('escapes every further title and subtitle', async () => {
+    const further = [NORMALIZED, `${NORMALIZED} translated`];
+    const surfaces: Record<string, { structured: unknown; lines: string[] }> = {
+      crossref_get_work: {
+        structured: { titles: further, subtitles: further },
+        lines: [
+          `**Other title:** ${ESCAPED} translated`,
+          `**Other subtitle:** ${ESCAPED} translated`,
+        ],
+      },
+      crossref_search_works: {
+        structured: { works: [{ titles: further, subtitles: further }] },
+        lines: [
+          `**Other title:** ${ESCAPED} translated`,
+          `**Other subtitle:** ${ESCAPED} translated`,
+        ],
+      },
+      crossref_search_journals: {
+        structured: { recentWorks: [{ titles: further }] },
+        lines: [`  Other title: ${ESCAPED} translated`],
+      },
+      crossref_search_funders: {
+        structured: { fundedWorks: [{ titles: further }] },
+        lines: [`  Other title: ${ESCAPED} translated`],
+      },
+    };
+    for (const [name, expected] of Object.entries(surfaces)) {
+      const surface = SURFACES.find((s) => s.name === name);
+      surface?.arrange();
+      const result = await surface?.run();
+      const text = result?.content.map(blockText).join('\n') ?? '';
+
+      expect(result?.structuredContent, name).toMatchObject(expected.structured as object);
+      expect(
+        text.split('\n').filter((line) => line.includes('Other ')),
+        name,
+      ).toEqual(expected.lines);
+      expect(renderedText(text), name).toContain(`title: ${NORMALIZED} translated\n`);
+    }
   });
 
   /** The same titles, and the editors, where a search row renders them on lines of its own. */

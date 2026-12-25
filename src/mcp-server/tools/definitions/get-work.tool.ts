@@ -97,7 +97,7 @@ import {
 } from '@/mcp-server/tools/work-published-versions.js';
 import { groupRelations, RelationSchema, relationLine } from '@/mcp-server/tools/work-relations.js';
 import {
-  originalTitleLine,
+  furtherTitleLines,
   projectContainerTitles,
   projectSubtitle,
   projectTitles,
@@ -123,7 +123,7 @@ import { UPSTREAM_ERROR_CONTRACT } from '@/services/crossref/upstream-errors.js'
 export const getWorkTool = tool('crossref_get_work', {
   title: 'Get Work by DOI',
   description:
-    'Resolves a DOI to its full Crossref metadata record: title and original title, authors, editors, translators, affiliations, abstract (when deposited), journal or container with the volume, issue, pages, and article number that locate the work in it, ISSNs and ISBNs, edition number, publisher and its location, publication date, when the DOI was registered (created) and its metadata last deposited (deposited), type, license, full-text links, and funder acknowledgements. Where the record deposits them it also carries the conference event of a proceedings paper (event), the approval date that dissertations and most standards deposit in place of a publication date (approved, never read into published), the institutions a record names (the awarding institution of a thesis, the server of a preprint, the laboratories behind a report) and the degree of a thesis, and the subtype and group title of posted content such as a preprint. The author list is paged: authorCount is the full deposited total, offset and limit select the page (25 authors by default), and when authors remain the response carries a nextOffset to pass back as offset — large-collaboration papers deposit thousands. A grant, which deposits no title or abstract, carries its award number (award), award start, and projects: titles, descriptions, lead and co-lead investigators, investigators, amounts, dates, and funding, each funder with its Funder Registry DOI or ROR. Its investigators are paged by offset and limit the way authors are, across its projects in deposited order, with investigatorCount the full total; lead and co-lead investigators come back whole. A peer review carries review — its stage, type, running number, revision round, recommendation, competing-interest statement, and language, where deposited. Post-publication updates are relayed as Crossref records them: updatedBy names each correction, retraction, expression of concern, or new version issued against this work, with its notice DOI and whether the publisher or Retraction Watch recorded it, and updateTo names the works this record is itself a notice for. An absent updatedBy does not mean the work was never updated — coverage depends on those deposits. relations lists related identifiers, such as a preprint and its published version, grouped by relation type; only the Crossref-registered DOIs among them resolve through crossref_get_work. The record of a preprint can leave out its published version, so a posted-content record of subtype preprint also carries publishedVersions: the works whose own records name it in has-preprint, each with its DOI, type, and title. clinicalTrialNumbers lists the trial registrations the work names, each with its registry where deposited, and assertions the Crossmark entries its publisher attaches — received, revised, and accepted dates, ethics and competing-interest statements, peer-review details — both returned whole in deposited order; an absent clinicalTrialNumbers does not mean the work reports no trial. memberId is the Crossref member that holds the DOI now — pass it to crossref_get_member for the publisher record and its deposit coverage; the prefix of the DOI names the member that registered the prefix, which for a transferred title is a former publisher. Outgoing references are reported as a count in referencesCount; the reference entries themselves come from crossref_get_references. The isReferencedByCount field reports the total incoming citation count from Crossref; the citing works themselves are not available through Crossref — use OpenAlex for citation graphs.',
+    'Resolves a DOI to its full Crossref metadata record: title and original title (titles and subtitles list every one when the work deposits several, usually one per language), authors, editors, translators, affiliations, abstract (when deposited), journal or container with the volume, issue, pages, and article number that locate the work in it, ISSNs and ISBNs, edition number, publisher and its location, publication date, when the DOI was registered (created) and its metadata last deposited (deposited), type, license, full-text links, and funder acknowledgements. Where the record deposits them it also carries the conference event of a proceedings paper (event), the approval date that dissertations and most standards deposit in place of a publication date (approved, never read into published), the institutions a record names (the awarding institution of a thesis, the server of a preprint, the laboratories behind a report) and the degree of a thesis, and the subtype and group title of posted content such as a preprint. The author list is paged: authorCount is the full deposited total, offset and limit select the page (25 authors by default), and when authors remain the response carries a nextOffset to pass back as offset — large-collaboration papers deposit thousands. A grant, which deposits no title or abstract, carries its award number (award), award start, and projects: titles, descriptions, lead and co-lead investigators, investigators, amounts, dates, and funding, each funder with its Funder Registry DOI or ROR. Its investigators are paged by offset and limit the way authors are, across its projects in deposited order, with investigatorCount the full total; lead and co-lead investigators come back whole. A peer review carries review — its stage, type, running number, revision round, recommendation, competing-interest statement, and language, where deposited. Post-publication updates are relayed as Crossref records them: updatedBy names each correction, retraction, expression of concern, or new version issued against this work, with its notice DOI and whether the publisher or Retraction Watch recorded it, and updateTo names the works this record is itself a notice for. An absent updatedBy does not mean the work was never updated — coverage depends on those deposits. relations lists related identifiers, such as a preprint and its published version, grouped by relation type; only the Crossref-registered DOIs among them resolve through crossref_get_work. The record of a preprint can leave out its published version, so a posted-content record of subtype preprint also carries publishedVersions: the works whose own records name it in has-preprint, each with its DOI, type, and titles. clinicalTrialNumbers lists the trial registrations the work names, each with its registry where deposited, and assertions the Crossmark entries its publisher attaches — received, revised, and accepted dates, ethics and competing-interest statements, peer-review details — both returned whole in deposited order; an absent clinicalTrialNumbers does not mean the work reports no trial. memberId is the Crossref member that holds the DOI now — pass it to crossref_get_member for the publisher record and its deposit coverage; the prefix of the DOI names the member that registered the prefix, which for a transferred title is a former publisher. Outgoing references are reported as a count in referencesCount; the reference entries themselves come from crossref_get_references. The isReferencedByCount field reports the total incoming citation count from Crossref; the citing works themselves are not available through Crossref — use OpenAlex for citation graphs.',
   annotations: { readOnlyHint: true, idempotentHint: true },
 
   input: z.object({
@@ -153,6 +153,9 @@ export const getWorkTool = tool('crossref_get_work', {
       ),
     ...titleFields,
     ...subtitleFields,
+    subtitle: subtitleFields.subtitle.describe(
+      'Subtitle, the first when the record deposits several (subtitles), or its short title when it deposits none. Omitted when it deposits neither.',
+    ),
     type: z
       .string()
       .optional()
@@ -354,8 +357,9 @@ export const getWorkTool = tool('crossref_get_work', {
         ? await svc.getPublishedVersions(publishedSpellings, ctx, scope)
         : undefined;
 
-    // A short title stands in for a subtitle the record does not deposit.
-    const subtitle = projectSubtitle(raw).subtitle ?? titleText(raw['short-title']);
+    // A short title stands in for a subtitle the record does not deposit, and is never one of several.
+    const subtitles = projectSubtitle(raw);
+    const subtitle = subtitles.subtitle ?? titleText(raw['short-title']);
     /**
      * Crossref deposits `member` as a digit string (`"311"`). Anything else is no ID a caller
      * could pass to crossref_get_member, so it is left out rather than read as a number.
@@ -444,6 +448,7 @@ export const getWorkTool = tool('crossref_get_work', {
       doi: raw.DOI,
       ...(raw.aliases?.length && { aliases: raw.aliases }),
       ...projectTitles(raw),
+      ...subtitles,
       ...(subtitle !== undefined && { subtitle }),
       ...(raw.type != null && { type: raw.type }),
       ...(raw.subtype !== undefined && { subtype: raw.subtype }),
@@ -500,8 +505,7 @@ export const getWorkTool = tool('crossref_get_work', {
     const subtitle = subtitleLine(result);
     if (subtitle) lines.push(subtitle);
     lines.push('');
-    const originalTitle = originalTitleLine(result);
-    if (originalTitle) lines.push(originalTitle);
+    lines.push(...furtherTitleLines(result));
 
     const type = result.type ? ` | **Type:** ${result.type}` : '';
     const subtype = result.subtype !== undefined ? ` | **Subtype:** ${mdText(result.subtype)}` : '';

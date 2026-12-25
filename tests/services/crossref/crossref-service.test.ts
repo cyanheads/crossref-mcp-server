@@ -29,7 +29,6 @@ vi.mock('@/config/server-config.js', () => ({
 
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { logger } from '@cyanheads/mcp-ts-core/utils';
-import { getServerConfig } from '@/config/server-config.js';
 import {
   CrossrefService,
   getCrossrefService,
@@ -1557,9 +1556,9 @@ describe('service singleton', () => {
 
 /**
  * The published-version lookup: one request to `/works` for the works naming a preprint in
- * `has-preprint`, made once, in a timeout window of its own (5000 ms under this file's config).
- * Every failure but a 429 and the caller's cancellation reads as `failed`, never as an empty
- * answer, and none is retried.
+ * `has-preprint`, in a timeout window of its own (5000 ms under this file's config). Every failure
+ * but the caller's cancellation reads as `failed`, never as an empty answer, and only a 429 is
+ * retried.
  */
 describe('CrossrefService.getPublishedVersions', () => {
   const PREPRINT = '10.1101/2020.03.22.002386';
@@ -1768,60 +1767,37 @@ describe('CrossrefService.getPublishedVersions', () => {
     expect(await pending).toEqual({ kind: 'failed' });
   });
 
-  /** The sentence that closes a 429's hint only when the service sends no `mailto`. */
-  const POLITE_POOL =
-    ' Setting CROSSREF_MAILTO on the server moves requests into the polite pool, which has higher limits.';
-  const WAIT_7 =
-    'Crossref returned Retry-After: 7 — wait that long before reissuing the same call.';
-  const NO_WAIT =
-    'Crossref named no wait interval, so back off at least a minute before reissuing the same call, and lower the request rate.';
+  it('asks again after a 429, and reads the answer that follows', async () => {
+    http.route({
+      match: CROSSREF,
+      respond: () =>
+        http.calls.length < 3
+          ? new Response('slow down', { status: 429, headers: { 'retry-after': '2' } })
+          : Response.json(makeListEnvelope([ARTICLE], 1)),
+    });
+
+    const pending = service.getPublishedVersions(PREPRINT, createMockContext());
+    await vi.advanceTimersByTimeAsync(4000);
+
+    expect(await pending).toEqual({ kind: 'found', total: 1, works: [ARTICLE] });
+    expect(http.calls).toHaveLength(3);
+    expect(new Set(http.calls.map(({ request }) => request.url)).size).toBe(1);
+  });
 
   it.each([
-    { mailto: 'sends a mailto', sendsMailto: true, retryAfter: '7', hint: WAIT_7 },
-    { mailto: 'sends a mailto', sendsMailto: true, retryAfter: undefined, hint: NO_WAIT },
-    {
-      mailto: 'sends no mailto',
-      sendsMailto: false,
-      retryAfter: '7',
-      hint: `${WAIT_7}${POLITE_POOL}`,
-    },
-    {
-      mailto: 'sends no mailto',
-      sendsMailto: false,
-      retryAfter: undefined,
-      hint: `${NO_WAIT}${POLITE_POOL}`,
-    },
+    { retryAfter: '2', requests: 3 },
+    { retryAfter: '7', requests: 1 },
   ])(
-    'fails the call on a 429 with Retry-After $retryAfter, carrying a direct 429 hint, when the service $mailto',
-    async ({ sendsMailto, retryAfter, hint }) => {
-      if (!sendsMailto) {
-        vi.mocked(getServerConfig).mockReturnValueOnce({
-          mailto: undefined,
-          baseUrl: 'https://api.crossref.test',
-          timeoutMs: 5000,
-          clampLimits: true,
-          normalizeInputs: true,
-        });
-        service = new CrossrefService();
-      }
-      serveRaw('slow down', {
-        status: 429,
-        ...(retryAfter !== undefined && { headers: { 'retry-after': retryAfter } }),
-      });
+    'reads a 429 that outlasts the window as a failed lookup (Retry-After $retryAfter)',
+    async ({ retryAfter, requests }) => {
+      serveRaw('slow down', { status: 429, headers: { 'retry-after': retryAfter } });
 
-      const error = await settle(
-        service.getPublishedVersions(PREPRINT, createMockContext()).then(
-          () => undefined,
-          (err: unknown) => err,
-        ),
-      );
+      const pending = service.getPublishedVersions(PREPRINT, createMockContext());
+      await vi.advanceTimersByTimeAsync(5000);
 
-      expect(error).toMatchObject({
-        code: JsonRpcErrorCode.RateLimited,
-        data: { reason: 'rate_limited', recovery: { hint } },
-      });
-      if (retryAfter !== undefined) expect(error).toMatchObject({ data: { retryAfter } });
-      expect(http.calls).toHaveLength(1);
+      expect(await pending).toEqual({ kind: 'failed' });
+      expect(http.calls).toHaveLength(requests);
+      expect(vi.getTimerCount()).toBe(0);
     },
   );
 
@@ -1838,7 +1814,7 @@ describe('CrossrefService.getPublishedVersions', () => {
 
     await expect(pending).rejects.toMatchObject({
       code: JsonRpcErrorCode.RequestCancelled,
-      message: 'Crossref published-version lookup cancelled by caller.',
+      message: 'Crossref request cancelled by caller.',
     });
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -1862,7 +1838,7 @@ describe('CrossrefService.getPublishedVersions', () => {
 
     expect(warning).toHaveBeenCalledTimes(1);
     expect(warning).toHaveBeenCalledWith(
-      'Crossref published-version lookup failed',
+      'Crossref request failed',
       expect.objectContaining({
         extra: expect.objectContaining({ url: requestedUrl() }),
       }),

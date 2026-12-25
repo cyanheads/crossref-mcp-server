@@ -160,7 +160,7 @@ type SettledCitation =
  *
  * Every request runs under one 45 s batch deadline (`CROSSREF_TIMEOUT_MS` when longer), so a
  * 25-DOI batch settles inside the 60 s MCP client default. The read of the works is a side request
- * inside it: one attempt, whose failure fails nothing.
+ * inside it, given one `CROSSREF_TIMEOUT_MS` at most, whose failure fails nothing.
  *
  * Caller cancellation throws `RequestCancelled` without degrading to partial results. A rejected
  * style (`style_not_found`) and an exhausted 429 (`rate_limited`) fail the call. A DOI with no

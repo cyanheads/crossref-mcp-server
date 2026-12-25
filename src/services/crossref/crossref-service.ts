@@ -11,7 +11,7 @@
  * records, reference lists included.
  *
  * Every method takes an optional `RequestScope` last, for a tool call that chains requests: the
- * deadline they share (`openCall`), or a side request sent once.
+ * deadline they share (`openCall`), or the tighter bounds of a side request.
  * @module services/crossref/crossref-service
  */
 

@@ -23,6 +23,7 @@ vi.mock('@/config/server-config.js', () => ({
 }));
 
 import { CrossrefService } from '@/services/crossref/crossref-service.js';
+import { identifiesOne, type NameSearchOptions } from '@/services/crossref/name-search.js';
 
 const http = createFetchMock();
 let service: CrossrefService;
@@ -86,11 +87,12 @@ function listOf(size: number, placed: Record<number, unknown>): unknown[] {
 }
 
 const journal = (title: string, ...ISSN: string[]) => ({ title, ISSN });
-const journals = (query: string, more: { rows?: number; offset?: number } = {}) =>
+type More = Omit<NameSearchOptions, 'query'>;
+const journals = (query: string, more: More = {}) =>
   service.searchJournals({ query, rows: 10, ...more }, createMockContext(), {
     deadline: service.openCall(),
   });
-const funders = (query: string, more: { rows?: number; offset?: number } = {}) =>
+const funders = (query: string, more: More = {}) =>
   service.searchFunders({ query, rows: 10, ...more }, createMockContext(), {
     deadline: service.openCall(),
   });
@@ -108,85 +110,88 @@ const NSF_SRI_LANKA = {
 };
 
 describe('a query that matches as typed', () => {
-  it.each(['R&D', 'AT&T', "Women's Health", 'U.S. Catholic Historian'])(
-    'sends %s once, as typed',
+  it.each(['R&D', 'AT&T', 'U.S. Catholic Historian', 'T S Eliot', 'Women'])(
+    'sends %s once, as typed, whether or not its works come next',
     async (query) => {
       crossrefHolds({ [query]: [journal('One match', '0028-0836')] });
-      const result = await journals(query);
+      const lone = { totalResults: 1, items: [journal('One match', '0028-0836')] };
 
+      expect(await journals(query)).toEqual(lone);
       expect(sent()).toEqual([['/journals', query, '10', null]]);
-      expect(result).toEqual({ totalResults: 1, items: [journal('One match', '0028-0836')] });
+      expect(await journals(query, { mustIdentify: true })).toEqual(lone);
+      expect(http.calls).toHaveLength(2);
     },
   );
 });
 
 describe('a query that matches nothing as typed', () => {
+  /** Each name with the respellings sent, the last of which matches the record so named. */
   it.each([
-    ["Women's Health", ['Women’s Health'], ['Women s Health']],
-    ['Women‘s Health', ['Women’s Health'], ['Women s Health']],
-    ['Astronomy & Astrophysics', ['Astronomy Astrophysics'], []],
-    ['Filtration + Separation', ['Filtration Separation'], []],
-    ['Chemistry – A European Journal', ['Chemistry A European Journal'], []],
-    ['Chemistry — A European Journal', ['Chemistry A European Journal'], []],
-    ['Anales de Psicologi\u0301a', ['Anales de Psicolog\u00eda'], []],
+    ["Women's Health", ['Women’s Health']],
+    ['Women‘s Health', ['Women’s Health']],
+    ['Women s Health', ['Women’s Health']],
+    ["Women's Health", ['Women’s Health', 'Women s Health', 'Womens Health']],
+    ["Women's Health", ['Women’s Health', 'Women s Health', 'Womens Health', 'Womenʼs Health']],
+    ['Astronomy & Astrophysics', ['Astronomy Astrophysics']],
+    ['Filtration + Separation', ['Filtration Separation']],
+    ['Chemistry – A European Journal', ['Chemistry A European Journal']],
+    ['Chemistry — A European Journal', ['Chemistry A European Journal']],
+    ['Anales de Psicologi\u0301a', ['Anales de Psicolog\u00eda']],
     [
       "Alzheimer's Research & Therapy",
       ['Alzheimer’s Research Therapy', 'Alzheimer s Research Therapy'],
-      [],
     ],
-    [
-      'Hawai‘i Journal of Health & Social Welfare',
-      ['Hawai‘i Journal of Health Social Welfare'],
-      ['Hawai’i Journal of Health Social Welfare', 'Hawai i Journal of Health Social Welfare'],
-    ],
-    ['A.M.A. Archives of Neurology & Psychiatry', ['A.M.A. Archives of Neurology Psychiatry'], []],
-  ])('finds the journal %s under a respelling', async (typed, respelled, apart) => {
+    ['Hawai‘i Journal of Health & Welfare', ['Hawai‘i Journal of Health Welfare']],
+    ['A.M.A. Archives of Neurology & Psychiatry', ['A.M.A. Archives of Neurology Psychiatry']],
+  ])('finds the journal %s under a respelling', async (typed, respelled) => {
     const found = respelled.at(-1) as string;
-    crossrefHolds({ [found]: [SCIENCE] });
+    const named = journal(typed, '0028-0836');
+    crossrefHolds({ [found]: [named] });
     const result = await journals(typed);
 
     expect(queries()).toEqual([typed, ...respelled]);
-    expect(result).toEqual({
-      totalResults: 1,
-      items: [SCIENCE],
-      respelling: { kind: 'matched', query: found, apart },
-    });
+    expect(result).toMatchObject({ totalResults: 1, items: [named] });
+    expect(result.respelling).toEqual({ kind: 'matched', query: found });
   });
 
   it.each([
-    ['Alzheimer’s Association', ["Alzheimer's Association"], []],
-    ['U.S. Department of Energy', ['US Department of Energy'], []],
-    ['U. S. Department of Energy', ['US Department of Energy'], []],
-    ['Deutsche Diabetes-Gesellschaft e.V.', ['Deutsche Diabetes-Gesellschaft eV'], []],
-    ['U.S. Fish & Wildlife Service', ['US Fish Wildlife Service'], []],
-    ['J.W. Fulbright & Commission', ['JW Fulbright Commission', 'J.W. Fulbright Commission'], []],
-    ["Children's & Family Fund", ["Children's Family Fund"], ['Children’s Family Fund']],
-  ])('finds the funder %s under a respelling', async (typed, respelled, apart) => {
+    ['Alzheimer’s Association', ["Alzheimer's Association"]],
+    [
+      "Duksung Women's University",
+      ['Duksung Women’s University', 'Duksung Womens University', 'Duksung Women s University'],
+    ],
+    ['U.S. Department of Energy', ['US Department of Energy']],
+    ['U. S. Department of Energy', ['US Department of Energy']],
+    ['Deutsche Diabetes-Gesellschaft e.V.', ['Deutsche Diabetes-Gesellschaft eV']],
+    ['U.S. Fish & Wildlife Service', ['US Fish Wildlife Service']],
+    ['J.W. Fulbright & Commission', ['JW Fulbright Commission', 'J.W. Fulbright Commission']],
+    ["Children's & Family Fund", ["Children's Family Fund"]],
+  ])('finds the funder %s under a respelling', async (typed, respelled) => {
     const found = respelled.at(-1) as string;
-    crossrefHolds({ [found]: [NSF] });
+    const named = { id: '501100002475', name: typed };
+    crossrefHolds({ [found]: [named] });
     const result = await funders(typed);
 
     expect(queries()).toEqual([typed, ...respelled]);
-    expect(result.items).toEqual([NSF]);
-    expect(result.respelling).toEqual({ kind: 'matched', query: found, apart });
+    expect(result.items).toEqual([named]);
+    expect(result.respelling).toEqual({ kind: 'matched', query: found });
   });
 
-  it('stops after two respellings, and says which matched nothing', async () => {
+  it('stops after four respellings, and says which matched nothing', async () => {
     crossrefHolds({});
     const result = await journals("Women's & Children's Health");
-
-    expect(queries()).toEqual([
-      "Women's & Children's Health",
+    const tried = [
       'Women’s Children’s Health',
       'Women s Children s Health',
-    ]);
+      'Womens Childrens Health',
+      'Womenʼs Childrenʼs Health',
+    ];
+
+    expect(queries()).toEqual(["Women's & Children's Health", ...tried]);
     expect(result).toEqual({
       totalResults: 0,
       items: [],
-      respelling: {
-        kind: 'unmatched',
-        tried: ['Women’s Children’s Health', 'Women s Children s Health'],
-      },
+      respelling: { kind: 'unmatched', tried },
     });
   });
 
@@ -335,6 +340,20 @@ describe('an exact name below the first page', () => {
     expect(result.respelling).toMatchObject({ kind: 'matched', query: 'Astronomy Astrophysics' });
   });
 
+  it('reads a blank name as none, and a blank alternate name as not there', async () => {
+    crossrefHolds({
+      NSF: listOf(120, {
+        11: { id: '1', name: '&#160;', 'alt-names': ['', 'NSF'] },
+        12: { id: '2', name: '', 'alt-names': [' '] },
+      }),
+    });
+    const result = await funders('NSF');
+    expect(result.exact).toEqual({
+      kind: 'found',
+      matches: [{ position: 11, name: undefined, id: '1', alternateName: 'NSF' }],
+    });
+  });
+
   it('reads past records whose names are missing or in another shape', async () => {
     crossrefHolds({
       NSF: listOf(120, {
@@ -355,11 +374,372 @@ describe('an exact name below the first page', () => {
   });
 });
 
+describe('an apostrophe other records spell another way', () => {
+  const WOMENS_HEALTH = journal('Women s Health', '1745-5057', '1745-5065');
+  const PHILOSOPHY = journal('Women’s Philosophy Review', '1369-4324');
+  const HISTORY = journal('Women s History Review', '0961-2025', '1747-583X');
+  const entry = (title: string, position: number, ...identity: string[]) => ({
+    name: title,
+    alternateNames: [],
+    id: identity[0],
+    identity,
+    position,
+  });
+  const unread = (...names: string[]) => names.map((query) => ({ kind: 'unread', query }));
+  const empty = (query: string) => ({
+    kind: 'read',
+    query,
+    totalResults: 0,
+    repeats: 0,
+    records: [],
+    exact: [],
+  });
+
+  describe('on a list page', () => {
+    it('reads the other common spelling, and gives the exact name found there', async () => {
+      crossrefHolds({
+        'Women’s Health': listOf(33, {}),
+        'Women s Health': listOf(69, { 3: WOMENS_HEALTH }),
+      });
+      const result = await journals("Women's Health");
+
+      expect(sent()).toEqual([
+        ['/journals', "Women's Health", '10', null],
+        ['/journals', 'Women’s Health', '10', null],
+        ['/journals', 'Women’s Health', '200', null],
+        ['/journals', 'Women s Health', '200', null],
+      ]);
+      expect(result.totalResults).toBe(33);
+      expect(result.exact).toEqual({ kind: 'none' });
+      expect(result.spellings).toMatchObject([
+        {
+          kind: 'read',
+          query: 'Women s Health',
+          totalResults: 69,
+          exact: [{ position: 3, name: 'Women s Health', id: '1745-5057' }],
+        },
+        ...unread('Womens Health', 'Womenʼs Health'),
+      ]);
+    });
+
+    it.each([
+      ['a lone record of another name', [PHILOSOPHY], {}],
+      ['a page as long as the read', listOf(250, {}), { rows: 200 }],
+      ['more records than are read for an exact name', listOf(250, {}), {}],
+    ])('checks %s', async (_label, held, more) => {
+      crossrefHolds({ 'Women’s Review': held });
+      const result = await journals('Women’s Review', more);
+
+      expect(queries().at(-1)).toBe('Women s Review');
+      expect(result.spellings).toEqual([
+        empty('Women s Review'),
+        ...unread('Womens Review', 'Womenʼs Review'),
+      ]);
+    });
+
+    it('checks it even when the read for the exact name goes unanswered', async () => {
+      crossrefHolds({
+        'Women’s Health': (request) =>
+          new URL(request.url).searchParams.get('rows') === '200'
+            ? new Response('no', { status: 503 })
+            : entityList(listOf(10, {}), 33),
+        'Women s Health': [WOMENS_HEALTH],
+      });
+      const result = await journals('Women’s Health');
+
+      expect(result).not.toHaveProperty('exact');
+      expect(result.spellings?.[0]).toMatchObject({ kind: 'read', exact: [{ position: 1 }] });
+    });
+
+    it('reads both common spellings for a query answered under a rare one', async () => {
+      crossrefHolds({ 'Womenʼs Health': [PHILOSOPHY] });
+      expect((await journals('Womenʼs Health')).spellings).toEqual([
+        empty('Women’s Health'),
+        empty('Women s Health'),
+        ...unread('Womens Health'),
+      ]);
+    });
+
+    it('reads neither again when they led to the rare one', async () => {
+      crossrefHolds({ 'Womens Health': [PHILOSOPHY] });
+      const result = await journals("Women's Health");
+
+      expect(queries()).toHaveLength(4);
+      expect(result.spellings).toEqual(unread('Womenʼs Health'));
+    });
+
+    it.each([
+      ['on the page', { 2: WOMENS_HEALTH }, 1],
+      ['further down', { 25: WOMENS_HEALTH }, 2],
+    ])('sends no check with the exact name %s', async (_label, placed, requests) => {
+      crossrefHolds({ 'Women’s Health': listOf(33, placed) });
+      const result = await journals('Women’s Health');
+
+      expect(http.calls).toHaveLength(requests);
+      expect(result.spellings).toEqual(unread('Women s Health', 'Womens Health', 'Womenʼs Health'));
+    });
+
+    it('sends none on a later page, and says which spellings went unread', async () => {
+      crossrefHolds({ 'Women’s Health': listOf(33, {}) });
+      const result = await journals("Women's Health", { offset: 30, mustIdentify: true });
+
+      expect(queries()).toEqual(["Women's Health", 'Women’s Health']);
+      expect(result.items).toHaveLength(3);
+      expect(result.spellings).toEqual(unread('Women s Health', 'Womens Health', 'Womenʼs Health'));
+    });
+
+    it('cuts every page from the list of the same spelling', async () => {
+      const list = listOf(33, {});
+      crossrefHolds({ 'Women’s Health': list, 'Women s Health': listOf(69, { 1: WOMENS_HEALTH }) });
+      const pages = [];
+      for (const offset of [0, 10, 20, 30])
+        pages.push(await journals("Women's Health", { offset }));
+
+      expect(pages.flatMap((page) => page.items)).toEqual(list);
+      expect(new Set(pages.map((page) => page.totalResults))).toEqual(new Set([33]));
+    });
+  });
+
+  describe('when a lone match is to stand for the name', () => {
+    const identify = (query: string, more: More = {}) =>
+      journals(query, { ...more, mustIdentify: true });
+
+    it('reads every other spelling, in order, and finds nothing against it', async () => {
+      crossrefHolds({ 'Women’s Review': [PHILOSOPHY] });
+      const result = await identify("Women's Review");
+
+      expect(queries()).toEqual([
+        "Women's Review",
+        'Women’s Review',
+        'Women s Review',
+        'Womens Review',
+        'Womenʼs Review',
+      ]);
+      expect(result.spellings).toEqual(
+        ['Women s Review', 'Womens Review', 'Womenʼs Review'].map(empty),
+      );
+      expect(identifiesOne(result)).toBe(true);
+    });
+
+    it('goes on past other names, and lists each record once', async () => {
+      crossrefHolds({
+        'Women’s Review': [PHILOSOPHY],
+        'Women s Review': [HISTORY],
+        'Womens Review': [HISTORY, SCIENCE],
+      });
+      const result = await identify('Women’s Review');
+
+      expect(result.spellings).toEqual([
+        {
+          kind: 'read',
+          query: 'Women s Review',
+          totalResults: 1,
+          repeats: 0,
+          records: [entry('Women s History Review', 1, '0961-2025', '1747-583X')],
+          exact: [],
+        },
+        {
+          kind: 'read',
+          query: 'Womens Review',
+          totalResults: 2,
+          repeats: 1,
+          records: [entry('Science', 2, '0036-8075', '1095-9203')],
+          exact: [],
+        },
+        empty('Womenʼs Review'),
+      ]);
+      expect(identifiesOne(result)).toBe(false);
+    });
+
+    it('stops at the exact name', async () => {
+      crossrefHolds({
+        'Women’s Health': [PHILOSOPHY],
+        'Women s Health': [HISTORY, WOMENS_HEALTH],
+      });
+      const result = await identify('Women’s Health');
+
+      expect(queries()).toEqual(['Women’s Health', 'Women s Health']);
+      expect(result.spellings).toMatchObject([
+        { kind: 'read', exact: [{ position: 2, id: '1745-5057' }] },
+        ...unread('Womens Health', 'Womenʼs Health'),
+      ]);
+      expect(identifiesOne(result)).toBe(false);
+    });
+
+    it('checks nothing against a record with the exact name', async () => {
+      crossrefHolds({ 'Women’s Health': [journal('Women’s Health', '2162-9986')] });
+      const result = await identify('Women’s Health');
+
+      expect(queries()).toEqual(['Women’s Health']);
+      expect(result.spellings).toEqual(unread('Women s Health', 'Womens Health', 'Womenʼs Health'));
+      expect(identifiesOne(result)).toBe(true);
+    });
+
+    it('counts a funder’s alternate name as its exact name', async () => {
+      const bc = {
+        id: '100012285',
+        name: 'BCCH Research Institute',
+        'alt-names': ["BC Children's Hospital"],
+      };
+      crossrefHolds({ "BC Children's Hospital": [bc] });
+      const result = await funders("BC Children's Hospital", { mustIdentify: true });
+
+      expect(queries()).toEqual(["BC Children's Hospital"]);
+      expect(identifiesOne(result)).toBe(true);
+    });
+
+    it.each([
+      [
+        'one ISSN of several',
+        journal('Women’s Review', '1111-1111', '2222-2222'),
+        journal('Womens Review of Books', '3333-3333', '2222-2222'),
+      ],
+      [
+        'a title and publisher, with no ISSN registered',
+        { title: 'Women’s Review Annual', publisher: 'Ewha &amp; Sons', ISSN: [] },
+        { title: 'Women’s  Review Annual', publisher: 'Ewha & Sons', ISSN: [] },
+      ],
+    ])('takes two journals sharing %s as one', async (_label, lone, again) => {
+      crossrefHolds({ 'Women’s Reviews': [lone], 'Women s Reviews': [again] });
+      const result = await identify('Women’s Reviews');
+
+      expect(result.spellings?.[0]).toMatchObject({ kind: 'read', repeats: 1, records: [] });
+      expect(identifiesOne(result)).toBe(true);
+    });
+
+    it.each([
+      [
+        'publishers',
+        { title: 'Women’s Review Annual', publisher: 'Ewha', ISSN: [] },
+        { title: 'Women’s Review Annual', publisher: 'JSTOR', ISSN: [] },
+      ],
+      [
+        'ISSNs, one of them missing',
+        journal('Women’s Review Annual', '1111-1111'),
+        { title: 'Women’s Review Annual', ISSN: [] },
+      ],
+      ['nothing to tell them by', { ISSN: [] }, { ISSN: [] }],
+    ])('takes two journals with different %s as two', async (_label, lone, other) => {
+      crossrefHolds({ 'Women’s Reviews': [lone], 'Women s Reviews': [other] });
+      expect(identifiesOne(await identify('Women’s Reviews'))).toBe(false);
+    });
+
+    it('takes a funder with the same registry ID as one', async () => {
+      const lone = { id: '100011775', name: 'BC Children’s Hospital Foundation' };
+      const again = { ...lone, 'alt-names': ["BC Children's Hospital Foundation"] };
+      crossrefHolds({ 'BC Children’s Hospital': [lone], "BC Children's Hospital": [again] });
+      expect(identifiesOne(await funders('BC Children’s Hospital', { mustIdentify: true }))).toBe(
+        true,
+      );
+    });
+
+    it('checks the common spelling alone once the query matched several', async () => {
+      crossrefHolds({
+        'Women’s Health': listOf(3, {}),
+        'Women s Health': [WOMENS_HEALTH],
+        'Womens Health': [HISTORY],
+      });
+      const result = await identify('Women’s Health');
+
+      expect(queries()).toEqual(['Women’s Health', 'Women s Health']);
+      expect(identifiesOne(result)).toBe(false);
+    });
+
+    it('says how many matches of a spelling it did not read', async () => {
+      crossrefHolds({
+        'Revue d’histoire': [PHILOSOPHY],
+        'Revue d histoire': { total: 271, records: listOf(200, {}) },
+      });
+      const [spaced] = (await identify('Revue d’histoire')).spellings ?? [];
+
+      expect(spaced).toMatchObject({ kind: 'read', totalResults: 271, repeats: 0 });
+      expect(spaced?.kind === 'read' && spaced.records).toHaveLength(200);
+    });
+
+    it('sends five name searches at most, and names the spelling left over', async () => {
+      crossrefHolds({ 'Women‘s Newborns': [PHILOSOPHY] });
+      const result = await identify('Women‘s & Newborns');
+
+      expect(queries()).toEqual([
+        'Women‘s & Newborns',
+        'Women‘s Newborns',
+        'Women’s Newborns',
+        'Women s Newborns',
+        'Womens Newborns',
+      ]);
+      expect(result.spellings?.at(-1)).toEqual({ kind: 'unread', query: 'Womenʼs Newborns' });
+    });
+
+    it('changes the apostrophe alone beside initials', async () => {
+      const lone = { id: '501100000001', name: "US Women's Health Fund" };
+      crossrefHolds({ "US Women's Health": [lone] });
+      await funders("U.S. Women's Health", { mustIdentify: true });
+
+      expect(queries()).toEqual([
+        "U.S. Women's Health",
+        "US Women's Health",
+        'US Women’s Health',
+        'US Womens Health',
+        'US Women s Health',
+      ]);
+    });
+  });
+
+  it('identifies nothing by a query that matched several, or none', () => {
+    expect(identifiesOne({ totalResults: 2, items: [] })).toBe(false);
+    expect(identifiesOne({ totalResults: 0, items: [] })).toBe(false);
+    expect(identifiesOne({ totalResults: 1, items: [] })).toBe(true);
+  });
+});
+
+describe('a side request Crossref answers with a 429', () => {
+  /** Answers 429 to a request the first time it comes, and `answer` to it after that. */
+  const secondTime = (answer: Response) => {
+    let asked = 0;
+    return () =>
+      ++asked === 1 ? new Response('no', { status: 429, headers: { 'retry-after': '2' } }) : answer;
+  };
+
+  it('is a respelling asked for again', async () => {
+    const named = journal('Women’s Health', '0028-0836');
+    crossrefHolds({ 'Women’s Health': secondTime(entityList([named])) });
+    const call = journals("Women's Health");
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect(await call).toMatchObject({
+      totalResults: 1,
+      items: [named],
+      respelling: { kind: 'matched', query: 'Women’s Health' },
+    });
+    expect(queries()).toEqual(["Women's Health", 'Women’s Health', 'Women’s Health']);
+  });
+
+  it('is the read for an exact name asked for again', async () => {
+    const list = listOf(200, { 164: SCIENCE });
+    const read = secondTime(entityList(list, 16_696));
+    crossrefHolds({
+      Science: (request) =>
+        new URL(request.url).searchParams.get('rows') === '200'
+          ? read()
+          : entityList(list.slice(0, 10), 16_696),
+    });
+    const call = journals('Science');
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    expect((await call).exact).toEqual({
+      kind: 'found',
+      matches: [{ position: 164, name: 'Science', id: '0036-8075' }],
+    });
+    expect(queries()).toEqual(['Science', 'Science', 'Science']);
+  });
+});
+
 describe('a side request Crossref fails', () => {
-  const status = (code: number) => () => new Response('no', { status: code });
+  const status = (code: number, headers?: Record<string, string>) => () =>
+    new Response('no', { status: code, ...(headers && { headers }) });
   const FAILURES: [string, (request: Request) => unknown][] = [
     ['stalls', hang],
-    ['answers 429', status(429)],
+    ['answers 429 with a wait past the window', status(429, { 'retry-after': '11' })],
     ['answers 503', status(503)],
     ['answers 400', status(400)],
     ['answers HTML', () => new Response('<html><body>Rate limited</body></html>')],
@@ -380,7 +760,12 @@ describe('a side request Crossref fails', () => {
       expect(await call).toEqual({
         totalResults: 0,
         items: [],
-        respelling: { kind: 'unchecked', query: 'Women’s Health', tried: [] },
+        respelling: {
+          kind: 'unchecked',
+          query: 'Women’s Health',
+          untried: ['Women s Health', 'Womens Health', 'Womenʼs Health'],
+          tried: [],
+        },
       });
       expect(queries()).toEqual(["Women's Health", 'Women’s Health']);
     },
@@ -391,9 +776,32 @@ describe('a side request Crossref fails', () => {
     expect((await journals("Women's Health")).respelling).toEqual({
       kind: 'unchecked',
       query: 'Women s Health',
+      untried: ['Womens Health', 'Womenʼs Health'],
       tried: ['Women’s Health'],
     });
   });
+
+  it.each(FAILURES)(
+    'keeps a lone match, and reads the spellings after it, when a check %s',
+    async (_label, fail) => {
+      const lone = journal('Women’s Philosophy Review', '1369-4324');
+      crossrefHolds({
+        'Women’s Review': [lone],
+        'Women s Review': fail,
+        'Womens Review': [SCIENCE],
+      });
+      const call = journals('Women’s Review', { mustIdentify: true });
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      const result = await call;
+      expect(result).toMatchObject({ totalResults: 1, items: [lone] });
+      expect(result.spellings).toMatchObject([
+        { kind: 'unanswered', query: 'Women s Review' },
+        { kind: 'read', query: 'Womens Review', records: [{ name: 'Science' }] },
+        { kind: 'read', query: 'Womenʼs Review', records: [] },
+      ]);
+    },
+  );
 
   it.each(FAILURES)('returns the page without the read when it %s', async (_label, fail) => {
     const list = listOf(200, { 164: SCIENCE });
@@ -410,7 +818,7 @@ describe('a side request Crossref fails', () => {
     expect(queries()).toEqual(['Science', 'Science']);
   });
 
-  it('holds the page for one attempt at the read and no longer', async () => {
+  it('holds the page for one window of the read and no longer', async () => {
     crossrefHolds({
       Science: (request) =>
         new URL(request.url).searchParams.get('rows') === '200'

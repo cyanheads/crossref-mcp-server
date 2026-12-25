@@ -279,6 +279,40 @@ describe('searchFundersTool', () => {
     expect(wire.notice).toContain('501100004543');
   });
 
+  describe('a funder registered with a blank value', () => {
+    const run = async (over: object) => {
+      mockSearchFunders.mockResolvedValue(funderList([{ ...RAW_FUNDER, ...over }]));
+      const result = await runToolContract(searchFundersTool, { query: 'NSF' });
+      const { funders } = result.structuredContent as { funders: Record<string, unknown>[] };
+      return { funder: funders[0], text: contentText(result.content) };
+    };
+
+    it.each(['', ' ', '&#160;'])('omits each field that is %j on both surfaces', async (blank) => {
+      const { funder, text } = await run({ name: blank, location: blank, 'alt-names': [blank] });
+      expect(funder).toEqual({
+        id: '100000001',
+        uri: 'http://dx.doi.org/10.13039/100000001',
+        worksCount: 250000,
+      });
+      expect(text).toContain('## 100000001');
+      expect(text).not.toMatch(/Country|Also known as/);
+    });
+
+    it('drops a blank alternate name and keeps the others', async () => {
+      const { funder, text } = await run({ 'alt-names': ['NSF', ' ', '', 'USA &amp; NSF'] });
+      expect(funder?.altNames).toEqual(['NSF', 'USA & NSF']);
+      expect(renderedText(text)).toContain('Also known as: NSF, USA & NSF');
+    });
+
+    it('is unnamed in the refusal that lists it', async () => {
+      mockSearchFunders.mockResolvedValue(funderList([{ ...RAW_FUNDER, name: '' }, RAW_FUNDER]));
+      const result = await runToolContract(searchFundersTool, { query: 'x', include_works: true });
+      expect(result.structuredContent).toMatchObject({
+        error: { message: expect.stringContaining('"(unnamed)" (100000001), "National Science') },
+      });
+    });
+  });
+
   it('decodes HTML entities in funder name and altNames', async () => {
     const ctx = createMockContext({ errors: searchFundersTool.errors });
     mockSearchFunders.mockResolvedValue(

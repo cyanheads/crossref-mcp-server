@@ -165,7 +165,7 @@ const searchWorksBaseInput = z.object({
     .array(z.enum(SELECTABLE_FIELDS).describe('Crossref select name'))
     .optional()
     .describe(
-      `Fields to return (reduces payload). Names are case-sensitive, and each fills one output field: ${FIELD_OUTPUTS}. Omitted or empty, every name but ${listOf(OPT_IN_SELECTION)} is selected; those are returned only when named here. A work's funders are capped at funderLimit, with funderCount the deposited total. A grant record carries no funders: its funder sits under its project, a field a works list cannot select. A selected field absent from a work means the record deposits none or a blank one, or, for original-title, one that repeats title. DOI is always returned whether or not it is listed here, so every result stays resolvable by crossref_get_work, which also returns the fields this list does not cover (institutions, grant projects, peer-review details, and the rest of the record).`,
+      `Fields to return (reduces payload). Names are case-sensitive, and each fills the output after its arrow: ${FIELD_OUTPUTS}. Omitted or empty, every name but ${listOf(OPT_IN_SELECTION)} is selected; those are returned only when named here. A work's funders are capped at funderLimit, with funderCount the deposited total. A grant record carries no funders: its funder sits under its project, a field a works list cannot select. A selected field absent from a work means the record deposits none or a blank one, or, for original-title, one that repeats title; a work carries titles and subtitles only where it deposits two or more. DOI is always returned whether or not it is listed here, so every result stays resolvable by crossref_get_work, which also returns the fields this list does not cover (institutions, grant projects, peer-review details, and the rest of the record).`,
     ),
   rows: pageSizeSchema(0, ROWS_CEILING, 20).describe(
     `Number of results to return per page (default 20): 0–${SEARCH_WORKS_ROWS_CAP} per call when fields names ${FREE_TEXT}, or is omitted or empty, which selects abstract; 0–${ROWS_CEILING} for every other selection. ${clampLimits ? `A value above ${SEARCH_WORKS_ROWS_CAP} under the first kind of selection returns ${SEARCH_WORKS_ROWS_CAP} and says so in notice, and one above ${ROWS_CEILING} under any other returns ${ROWS_CEILING} the same way — on an offset page the notice also names the offset that continues after the records returned.` : 'Values above the active cap are rejected.'} 0 returns no works, only totalResults and any facets, and does not advance a cursor walk.`,
@@ -266,13 +266,18 @@ export const searchWorksTool = tool('crossref_search_works', {
 
   input: searchWorksInput,
 
-  /** Crossref's own names for these parameters — the ones the service sends upstream. */
+  /**
+   * Crossref's own names for these parameters — the ones the service sends upstream — and `limit`,
+   * the page size of `crossref_get_references`: `authorLimit` and `funderLimit` cut lists inside a
+   * work, so a bare limit can only mean the works.
+   */
   inputAliases: {
     select: 'fields',
     'query.bibliographic': 'queryBibliographic',
     'query.title': 'queryTitle',
     'query.author': 'queryAuthor',
     'query.container-title': 'queryContainerTitle',
+    limit: 'rows',
   },
 
   output: z.object({

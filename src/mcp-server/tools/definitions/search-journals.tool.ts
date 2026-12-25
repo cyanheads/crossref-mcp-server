@@ -49,9 +49,13 @@ import {
   worksListLines,
 } from '@/mcp-server/tools/works-list.js';
 import { getCrossrefService } from '@/services/crossref/crossref-service.js';
-import { normalizeText } from '@/services/crossref/markup-text.js';
+import { normalizeNonEmptyText } from '@/services/crossref/markup-text.js';
 import { canNameRecord } from '@/services/crossref/name-query.js';
-import type { JournalsSearchOptions, ListSearchResult } from '@/services/crossref/name-search.js';
+import {
+  identifiesOne,
+  type JournalsSearchOptions,
+  type ListSearchResult,
+} from '@/services/crossref/name-search.js';
 import {
   NAME_SEARCH_OFFSET_CAP,
   nextPageOffset,
@@ -142,7 +146,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
     {
       reason: 'ambiguous_journal',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'include_works is true but the title query matched more than one journal, making the target ambiguous.',
+      when: 'include_works is true but the title query matched more than one journal, or one with a different title while another apostrophe spelling of the query matched others, making the target ambiguous.',
       recovery:
         'Re-run with issn set to one of the ISSNs listed in the error message and in the candidates field of the error data, or narrow the query when the journal you want is not among them.',
     },
@@ -174,7 +178,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
       .string()
       .optional()
       .describe(
-        'Journal title search query, e.g. "Nature" or "Journal of Machine Learning Research". Each word matches the beginnings of title words, so "Cell" also finds "Cellulose", but an abbreviation may find nothing: write "Journal", not "J". Accents must match the registered title. A query that matches nothing as typed is tried again respelled (apostrophes, symbols such as "&", dotted initials), and notice names the spelling that matched. Must hold a letter or digit. Ignored when issn is set.',
+        'Journal title search query, e.g. "Nature" or "Journal of Machine Learning Research". Each word matches the beginnings of title words, so "Cell" also finds "Cellulose", but an abbreviation may find nothing: write "Journal", not "J". Accents must match the registered title. A query that matches nothing as typed is tried again respelled (apostrophes, symbols such as "&", dotted initials), and notice names the spelling that matched. Crossref holds an apostrophe as ’, a space, or nothing, and one search finds one of these: notice gives an exact title held under another, and names the spellings not searched. Must hold a letter or digit. Ignored when issn is set.',
       ),
     issn: z
       .union([
@@ -194,7 +198,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
       .boolean()
       .default(false)
       .describe(
-        "When true, also return a page of the journal's most recent works — newest published first on an offset page, newest registered first on a works_cursor walk. Requires an unambiguous journal — pass issn when a title query matches more than one. A journal with no well-formed ISSN registered has no addressable works list; the works lookup is then skipped and the notice enrichment says so.",
+        "When true, also return a page of the journal's most recent works — newest published first on an offset page, newest registered first on a works_cursor walk. Requires an unambiguous journal — pass issn when a title query matches more than one, or one with a different title while another apostrophe spelling matches others. A journal with no well-formed ISSN registered has no addressable works list; the works lookup is then skipped and the notice enrichment says so.",
       ),
     rows: pageSizeSchema(1, ROWS_CEILING, 10).describe(
       isClampLimitsEnabled()
@@ -224,6 +228,9 @@ export const searchJournalsTool = tool('crossref_search_journals', {
         'Cursor token for reading the whole journal works list, without repeats and with no offset ceiling. Pass "*" to start the walk at the most recently registered work, then pass the nextWorksCursor value from each response. A walk runs by the date each DOI was registered with Crossref, newest first, not by publication date; created on each row is that date, so it shows how far back a walk has reached. Cannot be combined with works_offset. Not used without include_works.',
       ),
   }),
+
+  /** The name `crossref_get_references` gives its page size; this tool has the one. */
+  inputAliases: { limit: 'rows' },
 
   output: z.object({
     journals: z.array(JournalSchema).describe('Matching journal records'),
@@ -266,7 +273,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
       .string()
       .optional()
       .describe(
-        `Guidance on a page that needs a caveat: an input that was not used (works_offset or works_cursor without include_works, query beside issn), a query that matched only once respelled (naming the spelling searched), a title search whose exact title is not on this first page (naming the ISSN and position of each match that has it, or that none does), a query nothing matched, an offset or works_offset past the end of a list that did match,${CLAMP_CAVEAT} a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), a later works_offset page, since offset pages can repeat or skip works (naming the route that does not), an include_works request that was skipped because the matched journal has no well-formed registered ISSN to address its works list by, or a query or issn supplied blank with nothing else to search by, so the page lists every journal unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.`,
+        `Guidance on a page that needs a caveat: an input that was not used (works_offset or works_cursor without include_works, query beside issn), a query that matched only once respelled (naming the spelling searched), a title search whose exact title is not on this first page (naming the ISSN and position of each match that has it, or that none does), a query whose journals can sit under another apostrophe spelling (naming what that one holds, or that it was not searched or not answered), a query nothing matched, an offset or works_offset past the end of a list that did match,${CLAMP_CAVEAT} a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), a later works_offset page, since offset pages can repeat or skip works (naming the route that does not), an include_works request that was skipped because the matched journal has no well-formed registered ISSN to address its works list by, or a query or issn supplied blank with nothing else to search by, so the page lists every journal unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.`,
       ),
   },
 
@@ -396,6 +403,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
     const journalOpts: JournalsSearchOptions = {
       rows: listWindow.rows,
       offset: input.offset,
+      mustIdentify: input.include_works,
       ...(query !== undefined && { query }),
       ...(issn !== undefined && { issn }),
     };
@@ -425,10 +433,12 @@ export const searchJournalsTool = tool('crossref_search_journals', {
      * page the breakdowns together would outweigh every other field returned.
      */
     const journals = rawJournals.map((j) => {
+      const title = normalizeNonEmptyText(j.title);
+      const publisher = normalizeNonEmptyText(j.publisher);
       const coverage = normalizeCoverage(j.coverage);
       const byYear = issn !== undefined ? j.breakdowns?.['dois-by-issued-year'] : undefined;
       return {
-        ...(j.title !== undefined && { title: normalizeText(j.title) }),
+        ...(title !== undefined && { title }),
         ...(j['ISSN-L'] != null && { issnL: j['ISSN-L'] }),
         ...(j.ISSN?.length && { issn: j.ISSN }),
         ...(j['issn-type']?.length && {
@@ -437,7 +447,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
             ...(t.type != null && { type: t.type }),
           })),
         }),
-        ...(j.publisher !== undefined && { publisher: normalizeText(j.publisher) }),
+        ...(publisher !== undefined && { publisher }),
         ...(j.counts?.['total-dois'] !== undefined && { totalDois: j.counts['total-dois'] }),
         ...(j.counts?.['current-dois'] !== undefined && { currentDois: j.counts['current-dois'] }),
         ...(j.counts?.['backfile-dois'] !== undefined && {
@@ -472,7 +482,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
         notices.push(
           journalsTotal > 0
             ? pastEndNotice('journal', input.offset, journalsTotal)
-            : noMatchNotice('journal', journalsResult),
+            : noMatchNotice('journal', query, journalsResult),
         );
       }
       flushNotices();
@@ -482,9 +492,10 @@ export const searchJournalsTool = tool('crossref_search_journals', {
     // When include_works is requested without an ISSN, multiple journals may match.
     // Require an unambiguous ISSN to avoid silently fetching works from the wrong journal.
     // The test is the upstream match count, not this page's length: a page holding one of many
-    // matches (rows=1, or the tail of a list) identifies no journal the caller chose.
-    if (!issn && journalsTotal > 1) {
-      const { message, data } = ambiguousMatch('journal', query, journalsResult);
+    // matches (rows=1, or the tail of a list) identifies no journal the caller chose. Nor does a
+    // lone match with another title, when other journals spell the name's apostrophe another way.
+    if (!issn && !identifiesOne(journalsResult)) {
+      const { message, data } = ambiguousMatch('journal', query, journalsResult, listWindow.rows);
       throw ctx.fail('ambiguous_journal', message, data);
     }
 

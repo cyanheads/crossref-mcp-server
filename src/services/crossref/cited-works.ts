@@ -68,7 +68,7 @@ export async function readCitedWorks(
     rows: asked.size,
   });
   const body = await bestEffort(
-    client.request<unknown>(worksPath('/works', params), ctx, { ...scope, singleAttempt: true }),
+    client.request<unknown>(worksPath('/works', params), ctx, { ...scope, sideRequest: true }),
     ctx,
   );
   if (body === undefined) return;

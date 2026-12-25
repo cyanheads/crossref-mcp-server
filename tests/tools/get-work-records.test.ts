@@ -758,6 +758,46 @@ describe('crossref_get_work titles', () => {
     expect(textOf(result)).not.toContain('**Original title:**');
   });
 
+  it('returns every title and subtitle of a trilingual article, each further one on its own line', async () => {
+    const titles = [
+      'Une cartographie pour le Masko Cimakanic Aski',
+      'A Map for the Masko Cimakanic Aski',
+      'Una cartografía para el Masko Cimakanic Aski',
+    ];
+    const subtitles = [
+      'Témoignage de création chez les Atikamekw Nehirowisiwok',
+      'Atikamekw Nehirowisiwok Creative Testimony',
+      'Testimonio de la creación entre los Atikamekw Nehirowisiwok',
+    ];
+    const result = await getWork('10.7202/1116509ar');
+
+    expect(structured(result)).toMatchObject({
+      title: titles[0],
+      titles,
+      subtitle: subtitles[0],
+      subtitles,
+    });
+    expect(textOf(result).split('\n').slice(0, 8)).toEqual([
+      `## ${titles[0]}`,
+      `*${subtitles[0]}*`,
+      '',
+      `**Other title:** ${titles[1]}`,
+      `**Other title:** ${titles[2]}`,
+      `**Other subtitle:** ${subtitles[1]}`,
+      `**Other subtitle:** ${subtitles[2]}`,
+      '**DOI:** 10.7202/1116509ar | **Type:** journal-article',
+    ]);
+  });
+
+  it('returns no list for any captured record that deposits one title', async () => {
+    for (const doi of CAPTURED) {
+      const result = await getWork(doi);
+      expect(structured(result), doi).not.toHaveProperty('titles');
+      expect(structured(result), doi).not.toHaveProperty('subtitles');
+      expect(textOf(result), doi).not.toContain('**Other ');
+    }
+  });
+
   it('omits a blank subtitle, and its line', async () => {
     expect(captured('10.4028/b-orkie8').message.subtitle).toEqual(['']);
     const result = await getWork('10.4028/b-orkie8');
@@ -2131,6 +2171,10 @@ describe('crossref_get_work published versions', () => {
   it.each<[string, () => Response]>([
     ['a 404', () => new Response('Resource not found.', { status: 404 })],
     ['a 503', () => new Response('down', { status: 503 })],
+    [
+      'a 429 with a wait past its window',
+      () => new Response('slow down', { status: 429, headers: { 'retry-after': '11' } }),
+    ],
     ['an HTML page', () => new Response('<!DOCTYPE html><html></html>')],
     ['a body that is not a works list', () => Response.json({ message: { items: [] } })],
   ])('returns the record and says the lookup failed on %s', async (_label, respond) => {
@@ -2147,20 +2191,28 @@ describe('crossref_get_work published versions', () => {
     expect(http.calls).toHaveLength(2);
   });
 
-  it('fails the call on a 429 from the lookup, carrying its wait to both surfaces', async () => {
-    serve(
-      captured,
-      () => new Response('slow down', { status: 429, headers: { 'retry-after': '3' } }),
-    );
+  it('finds the published version when a 429 from the lookup clears', async () => {
+    vi.useFakeTimers();
+    try {
+      let lookups = 0;
+      serve(captured, () =>
+        ++lookups === 1
+          ? new Response('slow down', { status: 429, headers: { 'retry-after': '3' } })
+          : Response.json(publishedVersionsOf(BIORXIV_2020)),
+      );
+      const pending = getWork(BIORXIV_2020, WHOLE_AUTHOR_LIST);
+      await vi.advanceTimersByTimeAsync(3_000);
 
-    const result = await runToolContract(getWorkTool, { doi: BIORXIV_2020 });
-
-    expect(result.isError).toBe(true);
-    expect(result.structuredContent).toMatchObject({
-      error: { data: { reason: 'rate_limited', retryAfter: '3' } },
-    });
-    expect(textOf(result)).toContain('Retry-After: 3');
-    expect(http.calls).toHaveLength(2);
+      const result = await pending;
+      expect(structured(result).publishedVersions).toMatchObject([
+        { doi: '10.1038/s41586-020-2286-9' },
+      ]);
+      expect(structured(result)).not.toHaveProperty('notice');
+      expect(textOf(result)).toContain('- 10.1038/s41586-020-2286-9 (journal-article)');
+      expect(http.calls).toHaveLength(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('fails the call as cancelled when the caller cancels during the lookup', async () => {

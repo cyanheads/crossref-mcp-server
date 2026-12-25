@@ -49,9 +49,13 @@ import {
   worksListLines,
 } from '@/mcp-server/tools/works-list.js';
 import { getCrossrefService } from '@/services/crossref/crossref-service.js';
-import { normalizeText } from '@/services/crossref/markup-text.js';
+import { normalizeNonEmptyText, normalizeNonEmptyTexts } from '@/services/crossref/markup-text.js';
 import { canNameRecord } from '@/services/crossref/name-query.js';
-import type { FundersSearchOptions, ListSearchResult } from '@/services/crossref/name-search.js';
+import {
+  type FundersSearchOptions,
+  identifiesOne,
+  type ListSearchResult,
+} from '@/services/crossref/name-search.js';
 import {
   NAME_SEARCH_OFFSET_CAP,
   nextPageOffset,
@@ -138,7 +142,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
     {
       reason: 'ambiguous_funder',
       code: JsonRpcErrorCode.ValidationError,
-      when: 'include_works is true but the name query matched more than one funder, making the target ambiguous.',
+      when: 'include_works is true but the name query matched more than one funder, or one with a different name while another apostrophe spelling of the query matched others, making the target ambiguous.',
       recovery:
         'Re-run with funder_doi set to one of the registry IDs listed in the error message and in the candidates field of the error data, or narrow the query when the funder you want is not among them.',
     },
@@ -170,7 +174,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
       .string()
       .optional()
       .describe(
-        'Funder name search query, e.g. "National Science Foundation" or "Wellcome Trust". Each word matches the beginnings of words in a funder\'s name and alternate names, so "Found" also finds "Foundation", but an abbreviation may find nothing: write "National", not "Natl". Accents must match the registered name. A query that matches nothing as typed is tried again respelled (apostrophes, symbols such as "&", dotted initials), and notice names the spelling that matched. Must hold a letter or digit. Ignored when funder_doi is set.',
+        'Funder name search query, e.g. "National Science Foundation" or "Wellcome Trust". Each word matches the beginnings of words in a funder\'s name and alternate names, so "Found" also finds "Foundation", but an abbreviation may find nothing: write "National", not "Natl". Accents must match the registered name. A query that matches nothing as typed is tried again respelled (apostrophes, symbols such as "&", dotted initials), and notice names the spelling that matched. Crossref holds an apostrophe as \', ’, a space, or nothing, and one search finds one of these: notice gives an exact name held under another, and names the spellings not searched. Must hold a letter or digit. Ignored when funder_doi is set.',
       ),
     funder_doi: z
       .union([
@@ -185,7 +189,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
       .boolean()
       .default(false)
       .describe(
-        `When true, also return a page of works funded by the matched funder. Requires an unambiguous funder — pass funder_doi when a name query matches more than one. ${ROR_SCOPE} ${ROR_NARROWING}`,
+        `When true, also return a page of works funded by the matched funder. Requires an unambiguous funder — pass funder_doi when a name query matches more than one, or one with a different name while another apostrophe spelling matches others. ${ROR_SCOPE} ${ROR_NARROWING}`,
       ),
     rows: pageSizeSchema(1, ROWS_CEILING, 10).describe(
       isClampLimitsEnabled()
@@ -215,6 +219,9 @@ export const searchFundersTool = tool('crossref_search_funders', {
         'Cursor token for reading the whole funded-works list, without repeats and with no offset ceiling. Pass "*" to start the walk at the most recently registered work, then pass the nextWorksCursor value from each response. A walk runs by the date each DOI was registered with Crossref, newest first, not by publication date; created on each row is that date, so it shows how far back a walk has reached. Cannot be combined with works_offset. Not used without include_works.',
       ),
   }),
+
+  /** The name `crossref_get_references` gives its page size; this tool has the one. */
+  inputAliases: { limit: 'rows' },
 
   output: z.object({
     funders: z.array(FunderSchema).describe('Matching funder records'),
@@ -257,7 +264,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
       .string()
       .optional()
       .describe(
-        `Guidance on a page that needs a caveat: an input that was not used (works_offset or works_cursor without include_works, query beside funder_doi), a query that matched only once respelled (naming the spelling searched), a name search whose exact name is not on this first page (naming the registry ID and position of each match that has it, or that none does), a query nothing matched, an offset or works_offset past the end of a list that did match,${CLAMP_CAVEAT} a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), a returned funder that the Funder Registry has deprecated in favor of another entry, a funded-works row of type grant, which carries no title (naming crossref_get_work as the call that returns it), a later works_offset page, since offset pages can repeat or skip works (naming the route that does not), or a query or funder_doi supplied blank with nothing else to search by, so the page lists every funder unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.`,
+        `Guidance on a page that needs a caveat: an input that was not used (works_offset or works_cursor without include_works, query beside funder_doi), a query that matched only once respelled (naming the spelling searched), a name search whose exact name is not on this first page (naming the registry ID and position of each match that has it, or that none does), a query whose funders can sit under another apostrophe spelling (naming what that one holds, or that it was not searched or not answered), a query nothing matched, an offset or works_offset past the end of a list that did match,${CLAMP_CAVEAT} a page whose offset + rows would pass one of the route offset ceilings, cut to the rows that fit (naming the rows requested and applied), a page that reaches one of those ceilings with records still unretrieved (naming the route to them), a returned funder that the Funder Registry has deprecated in favor of another entry, a funded-works row of type grant, which carries no title (naming crossref_get_work as the call that returns it), a later works_offset page, since offset pages can repeat or skip works (naming the route that does not), or a query or funder_doi supplied blank with nothing else to search by, so the page lists every funder unfiltered. Absent otherwise. A page needing more than one caveat carries them all in this one string.`,
       ),
   },
 
@@ -393,6 +400,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
     const funderOpts: FundersSearchOptions = {
       rows: listWindow.rows,
       offset: input.offset,
+      mustIdentify: input.include_works,
       ...(query !== undefined && { query }),
       ...(funderDoi !== undefined && { funderDoi }),
     };
@@ -424,20 +432,25 @@ export const searchFundersTool = tool('crossref_search_funders', {
      * single-record lookup only: the list runs to 195 IDs on an umbrella funder, about 2.5 KB
      * on each surface, which a name-query page of them would repeat per row.
      */
-    const funders = rawFunders.map((f) => ({
-      ...(f.id !== undefined && { id: f.id }),
-      ...(f.name !== undefined && { name: normalizeText(f.name) }),
-      ...(f['alt-names']?.length && { altNames: f['alt-names'].map(normalizeText) }),
-      ...(f.location !== undefined && { country: normalizeText(f.location) }),
-      ...(f.uri !== undefined && { uri: f.uri }),
-      ...(f['work-count'] !== undefined && { worksCount: f['work-count'] }),
-      ...(f['descendant-work-count'] !== undefined && {
-        descendantWorksCount: f['descendant-work-count'],
-      }),
-      ...(f['replaced-by']?.length && { replacedBy: f['replaced-by'] }),
-      ...(f.replaces?.length && { replaces: f.replaces }),
-      ...(funderDoi !== undefined && f.descendants?.length && { descendants: f.descendants }),
-    }));
+    const funders = rawFunders.map((f) => {
+      const name = normalizeNonEmptyText(f.name);
+      const altNames = normalizeNonEmptyTexts(f['alt-names']);
+      const country = normalizeNonEmptyText(f.location);
+      return {
+        ...(f.id !== undefined && { id: f.id }),
+        ...(name !== undefined && { name }),
+        ...(altNames && { altNames }),
+        ...(country !== undefined && { country }),
+        ...(f.uri !== undefined && { uri: f.uri }),
+        ...(f['work-count'] !== undefined && { worksCount: f['work-count'] }),
+        ...(f['descendant-work-count'] !== undefined && {
+          descendantWorksCount: f['descendant-work-count'],
+        }),
+        ...(f['replaced-by']?.length && { replacedBy: f['replaced-by'] }),
+        ...(f.replaces?.length && { replaces: f.replaces }),
+        ...(funderDoi !== undefined && f.descendants?.length && { descendants: f.descendants }),
+      };
+    });
 
     const listEnrichment = {
       funderCount: funders.length,
@@ -461,7 +474,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
         notices.push(
           fundersTotal > 0
             ? pastEndNotice('funder', input.offset, fundersTotal)
-            : noMatchNotice('funder', fundersResult),
+            : noMatchNotice('funder', query, fundersResult),
         );
       }
       flushNotices();
@@ -472,9 +485,10 @@ export const searchFundersTool = tool('crossref_search_funders', {
     // works carry no funder attribution of their own, so a caller reading the response would
     // have no way to tell which funder they belong to. The test is the upstream match count,
     // not this page's length: a page holding one of many matches (rows=1, or the tail of a
-    // list) identifies no funder the caller chose.
-    if (!funderDoi && fundersTotal > 1) {
-      const { message, data } = ambiguousMatch('funder', query, fundersResult);
+    // list) identifies no funder the caller chose. Nor does a lone match with another name, when
+    // other funders spell the name's apostrophe another way.
+    if (!funderDoi && !identifiesOne(fundersResult)) {
+      const { message, data } = ambiguousMatch('funder', query, fundersResult, listWindow.rows);
       throw ctx.fail('ambiguous_funder', message, data);
     }
 

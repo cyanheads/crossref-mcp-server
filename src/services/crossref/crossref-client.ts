@@ -2,8 +2,8 @@
  * @fileoverview The HTTP client every Crossref request goes through: polite-pool User-Agent, a
  * per-attempt timeout inside one deadline per request, retry with exponential backoff, and the
  * classification of every failure onto the contract in `upstream-errors.ts`. A tool call that
- * chains several requests bounds them together, and marks a side request as one that is sent
- * once, through a `RequestScope`.
+ * chains several requests bounds them together, and gives a side request less time and fewer
+ * retries, through a `RequestScope`.
  * @module services/crossref/crossref-client
  */
 
@@ -60,7 +60,7 @@ export const HTML_PAGE = /^\s*<(!DOCTYPE\s+html|html[\s>])/i;
  * buys one full attempt. A tool call that chains requests bounds them together as well
  * (`CALL_DEADLINE_MS`), since two of these already come close to the 60 s an MCP client waits.
  */
-const REQUEST_DEADLINE_MS = 25_000;
+export const REQUEST_DEADLINE_MS = 25_000;
 
 /**
  * The most all the Crossref requests of one tool call may take together, for a call that opens a
@@ -81,8 +81,12 @@ export type SharedDeadline = {
 export type RequestScope = {
   /** Ends the request when less is left of it than of the request's own deadline. */
   readonly deadline?: SharedDeadline | undefined;
-  /** Send once and never retry — for a side request the answer can do without (`bestEffort`). */
-  readonly singleAttempt?: boolean | undefined;
+  /**
+   * A request the answer can do without (`bestEffort`), so it holds that answer up for at most one
+   * `CROSSREF_TIMEOUT_MS`, every attempt and wait included. Only a 429 is retried: Crossref sends
+   * one at once, and most clear within a second or two. Any other failure ends the request.
+   */
+  readonly sideRequest?: boolean | undefined;
   /**
    * Stops the request on behalf of the call rather than its caller: a batch another of whose
    * requests has already failed it. What the stopped request throws says nothing about Crossref,
@@ -117,9 +121,20 @@ export type Deadline = Disposable & {
   readonly windowMs: number;
 };
 
+/** Whether a failure is Crossref's 429. */
+function isRateLimit(err: unknown): err is McpError {
+  return err instanceof McpError && err.code === JsonRpcErrorCode.RateLimited;
+}
+
+/** The caller hung up on a Crossref request, before it was sent or while it ran. */
+function cancelledByCaller(cause: unknown): McpError {
+  return requestCancelled('Crossref request cancelled by caller.', undefined, { cause });
+}
+
 /**
- * A side request's answer, or `undefined` when Crossref gave none: any failure of the request,
- * a 429 included, is absorbed, so the answer it supplements stands without it. The caller's
+ * A side request's answer, or `undefined` when Crossref gave none: any failure of the request, a
+ * 429 that did not clear in time included, is absorbed, so the answer it supplements stands
+ * without it. The request runs under `RequestScope.sideRequest`, which bounds it. The caller's
  * cancellation is rethrown, as is anything that is not a classified request failure. The failure
  * is already on the operator's log (`CrossrefClient.send`); the caller says in its response
  * what could not be checked.
@@ -208,9 +223,9 @@ export class CrossrefClient {
    * place deliberately — the fix for "retries burned on a failure that can never
    * succeed" belongs one layer down, in `attempt`, which returns every failure as an
    * `McpError` so the predicate classifies by error code. A custom predicate would only
-   * re-sort the same unclassified exceptions by shape at the wrong layer. `attempt` is the
-   * caller's own because a citation is not JSON; it reaches Crossref through the window it is
-   * handed.
+   * re-sort the same unclassified exceptions by shape at the wrong layer. A side request
+   * narrows it by that code, to a 429 alone. `attempt` is the caller's own because a citation
+   * is not JSON; it reaches Crossref through the window it is handed.
    *
    * Retry *cost* is bounded here, by one deadline across every attempt, backoff, and honored
    * `Retry-After` (`requestDeadlineMs`). The retry count and the per-attempt window alone let
@@ -236,10 +251,11 @@ export class CrossrefClient {
    * One line per failed call, after the retries rather than inside them, and none at all
    * for a caller cancellation — the caller hung up, which is nobody's upstream fault. A
    * cancellation during a backoff arrives as the caller's raw abort reason, so it is turned
-   * into the same `RequestCancelled` one during an attempt raises.
+   * into the same `RequestCancelled` one during an attempt raises. A caller already gone when the
+   * request is asked for hears it too, with nothing sent.
    *
-   * `scope` narrows the deadline to what is left of the tool call's, drops the retries, or stops
-   * the request with its batch — see `RequestScope`.
+   * `scope` narrows the deadline to what is left of the tool call's, holds a side request to its
+   * own bounds, or stops the request with its batch — see `RequestScope`.
    */
   async send<T>(
     path: string,
@@ -247,6 +263,7 @@ export class CrossrefClient {
     scope: RequestScope = {},
     attempt: (url: string, deadline: Deadline) => Promise<T>,
   ): Promise<T> {
+    if (ctx.signal.aborted) throw cancelledByCaller(ctx.signal.reason);
     const url = `${this.baseUrl}${path}`;
     const budget = this.requestBudget(scope);
     /**
@@ -270,12 +287,7 @@ export class CrossrefClient {
           try {
             return await attempt(url, deadline);
           } catch (err) {
-            if (!deadline.cut()) {
-              rateLimit =
-                err instanceof McpError && err.code === JsonRpcErrorCode.RateLimited
-                  ? err
-                  : undefined;
-            }
+            if (!deadline.cut()) rateLimit = isRateLimit(err) ? err : undefined;
             throw err;
           }
         },
@@ -285,14 +297,14 @@ export class CrossrefClient {
           baseDelayMs: 1_000,
           signal: scope.signal ? AbortSignal.any([ctx.signal, scope.signal]) : ctx.signal,
           deadlineMs: budget.ms,
-          ...(scope.singleAttempt && { maxRetries: 0 }),
+          ...(scope.sideRequest && { isTransient: isRateLimit }),
         },
       );
     } catch (err) {
       if (ctx.signal.aborted) {
         throw err instanceof McpError && err.code === JsonRpcErrorCode.RequestCancelled
           ? err
-          : requestCancelled('Crossref request cancelled by caller.', undefined, { cause: err });
+          : cancelledByCaller(err);
       }
       if (scope.signal?.aborted) throw err;
       let failure = err;
@@ -367,12 +379,13 @@ export class CrossrefClient {
   }
 
   /** A request's own deadline, or what is left of the call's when that is less. */
-  private requestBudget({ deadline }: RequestScope): RequestBudget {
+  private requestBudget({ deadline, sideRequest }: RequestScope): RequestBudget {
+    const ownMs = sideRequest ? this.timeoutMs : this.requestDeadlineMs;
     const left = deadline ? deadline.endsAt - Date.now() : Number.POSITIVE_INFINITY;
-    if (deadline === undefined || left >= this.requestDeadlineMs) {
+    if (deadline === undefined || left >= ownMs) {
       return {
-        ms: this.requestDeadlineMs,
-        timeout: (cause) => this.requestTimeout(this.requestDeadlineMs, 'request deadline', cause),
+        ms: ownMs,
+        timeout: (cause) => this.requestTimeout(ownMs, 'request deadline', cause),
       };
     }
     return {
@@ -467,8 +480,7 @@ export class CrossrefClient {
       );
     }
     // Caller cancellation, not an upstream failure — withRetry exits on an aborted signal.
-    if (ctx.signal.aborted)
-      return requestCancelled('Crossref request cancelled by caller.', undefined, { cause: err });
+    if (ctx.signal.aborted) return cancelledByCaller(err);
     return upstreamError(UPSTREAM_UNAVAILABLE, `Crossref could not be reached: ${causeOf(err)}`, {
       cause: err,
     });
@@ -535,10 +547,9 @@ export class CrossrefClient {
     return upstreamError(entry, error.message, {
       data: error.data,
       /**
-       * The one 429 throw site: the deadline's report of a 429, the citation batch, and the
-       * published-version lookup all rethrow this error, hint included. The concrete wait is only
-       * reachable from content[] through the hint — error.data.retryAfter never reaches a
-       * content-only client.
+       * The one 429 throw site: the deadline's report of a 429 and the citation batch both
+       * rethrow this error, hint included. The concrete wait is only reachable from content[]
+       * through the hint — error.data.retryAfter never reaches a content-only client.
        */
       hint:
         entry.code === JsonRpcErrorCode.RateLimited

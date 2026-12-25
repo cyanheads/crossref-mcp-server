@@ -405,6 +405,72 @@ describe('searchJournalsTool', () => {
     expect(result.recentWorks?.[0]?.title).toBe('In vivo biosensing');
   });
 
+  describe('a journal registered with a blank value', () => {
+    /** As Crossref lists it (2026-12-25): one match, no ISSN, `publisher: ""`. */
+    const SMITHSONIAN = {
+      title: 'Smithsonian Contributions to History and Technology',
+      publisher: '',
+      ISSN: [],
+      'issn-type': [],
+      counts: { 'total-dois': 0, 'current-dois': 0, 'backfile-dois': 0 },
+    };
+    const run = async (record: object, input: Record<string, unknown> = {}) => {
+      mockSearchJournals.mockResolvedValue(journalList([record]));
+      const result = await runToolContract(searchJournalsTool, { query: 'Smithsonian', ...input });
+      const { journals, notice } = result.structuredContent as {
+        journals: Record<string, unknown>[];
+        notice?: string;
+      };
+      return { journal: journals[0], notice, text: contentText(result.content) };
+    };
+
+    it.each(['', ' ', '\n\t', '&#160;', ' &nbsp; '])(
+      'has no publisher on either surface for %j',
+      async (publisher) => {
+        const { journal, text } = await run({ ...SMITHSONIAN, publisher });
+        expect(journal).toEqual({
+          title: SMITHSONIAN.title,
+          totalDois: 0,
+          currentDois: 0,
+          backfileDois: 0,
+        });
+        expect(text).toContain(`## ${SMITHSONIAN.title}`);
+        expect(text).not.toMatch(/publisher/i);
+      },
+    );
+
+    it.each(['', '&#160;'])('is untitled on every surface for a title of %j', async (title) => {
+      const { journal, text, notice } = await run(
+        { ...SMITHSONIAN, title },
+        { include_works: true },
+      );
+      expect(journal).not.toHaveProperty('title');
+      expect(text).toContain('## (untitled)');
+      expect(notice).toContain('"(untitled)" has no well-formed ISSN registered in Crossref');
+      expect(renderedText(text)).toContain('"(untitled)" has no well-formed ISSN');
+    });
+
+    it('is untitled in the refusal that lists it', async () => {
+      mockSearchJournals.mockResolvedValue(
+        journalList([{ ...SMITHSONIAN, title: ' ' }, RAW_JOURNAL]),
+      );
+      const result = await runToolContract(searchJournalsTool, { query: 'x', include_works: true });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        error: {
+          message: expect.stringContaining('"(untitled)" (no ISSN registered), "Nature"'),
+          data: { candidates: [{ title: '(untitled)' }, { title: 'Nature' }] },
+        },
+      });
+    });
+
+    it('keeps a publisher that holds text, decoded and on one line', async () => {
+      const { journal, text } = await run({ ...SMITHSONIAN, publisher: ' Wiley\n &amp;  Sons ' });
+      expect(journal?.publisher).toBe('Wiley & Sons');
+      expect(renderedText(text)).toContain('Publisher: Wiley & Sons');
+    });
+  });
+
   it('formats output with journal metadata', () => {
     const result = {
       journals: [

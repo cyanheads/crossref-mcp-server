@@ -117,6 +117,9 @@ export const getReferencesTool = tool('crossref_get_references', {
     ),
   }),
 
+  /** Crossref's name for a page size, as the search tools take it; this tool has the one. */
+  inputAliases: { rows: 'limit' },
+
   output: z.object({
     doi: z.string().describe('DOI of the citing work'),
     referenceCount: z.number().describe('Total number of references in the deposited list'),

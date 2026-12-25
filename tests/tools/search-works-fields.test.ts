@@ -1227,6 +1227,18 @@ describe('crossref_search_works subtitle, editor, ISBN, and original-title', () 
   const UROLOGY = captured('10.5980_jpnjurol.98.194_2.json');
   /** A subtitle, four authors, no editor. */
   const MARKETING = captured('10.4324_9781032694238.json');
+  /** Three titles and three subtitles, the second and third of each in `<i>`. */
+  const MASKO = captured('10.7202_1116509ar.json');
+  const MASKO_TITLES = [
+    'Une cartographie pour le Masko Cimakanic Aski',
+    'A Map for the Masko Cimakanic Aski',
+    'Una cartografía para el Masko Cimakanic Aski',
+  ];
+  const MASKO_SUBTITLES = [
+    'Témoignage de création chez les Atikamekw Nehirowisiwok',
+    'Atikamekw Nehirowisiwok Creative Testimony',
+    'Testimonio de la creación entre los Atikamekw Nehirowisiwok',
+  ];
 
   const UROLOGY_TITLE =
     'WS4-3 SELDI-TOF MSを用いた、前立腺癌再燃に関する蛋白の同定(新規腫瘍マーカーの臨床応用, 第95回日本泌尿器科学会総会)';
@@ -1312,6 +1324,48 @@ describe('crossref_search_works subtitle, editor, ISBN, and original-title', () 
     expect(textOf(result)).toContain(
       '### Agency Problem and Audit Effort\n**Original title:** 대리인문제와 감사노력\n**DOI:** 10.5555/audit',
     );
+  });
+
+  it('returns every title and subtitle of a trilingual article, each further one on its own line', async () => {
+    serve(MASKO);
+
+    const result = await runToolContract(searchWorksTool, { query: 'q' });
+
+    expect(firstWork(result)).toMatchObject({
+      title: MASKO_TITLES[0],
+      titles: MASKO_TITLES,
+      subtitle: MASKO_SUBTITLES[0],
+      subtitles: MASKO_SUBTITLES,
+    });
+    expect(textOf(result).split('\n').slice(0, 7)).toEqual([
+      `### ${MASKO_TITLES[0]}`,
+      `*${MASKO_SUBTITLES[0]}*`,
+      `**Other title:** ${MASKO_TITLES[1]}`,
+      `**Other title:** ${MASKO_TITLES[2]}`,
+      `**Other subtitle:** ${MASKO_SUBTITLES[1]}`,
+      `**Other subtitle:** ${MASKO_SUBTITLES[2]}`,
+      '**DOI:** 10.7202/1116509ar | **Type:** journal-article',
+    ]);
+  });
+
+  it.each([
+    ['title', { title: MASKO_TITLES[0], titles: MASKO_TITLES }, 'Other title'],
+    ['subtitle', { subtitle: MASKO_SUBTITLES[0], subtitles: MASKO_SUBTITLES }, 'Other subtitle'],
+    ['DOI', {}, undefined],
+  ])('returns the titles fields ["%s"] selects, and no others', async (name, expected, label) => {
+    serve(MASKO);
+
+    const result = await runToolContract(searchWorksTool, { query: 'q', fields: [name] } as never);
+
+    expect(firstWork(result)).toEqual({ doi: '10.7202/1116509ar', ...expected });
+    const labels = textOf(result).match(/Other \w+(?=:\*\*)/g) ?? [];
+    expect(labels).toEqual(label ? [label, label] : []);
+  });
+
+  it('says in fields that a title name fills the list too, and when the list comes back', () => {
+    const description = searchWorksTool.input.shape.fields.description;
+    expect(description).toContain('title → title and titles, subtitle → subtitle and subtitles,');
+    expect(description).toContain('titles and subtitles only where it deposits two or more');
   });
 
   it('omits a title deposited blank, heading the row with its DOI', async () => {

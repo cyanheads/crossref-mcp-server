@@ -1,87 +1,70 @@
 /**
  * @fileoverview The `/journals` and `/funders` name searches, and the single-record lookups the
  * same two routes answer by ISSN or funder ID. A name search sends the query as typed. When that
- * matches nothing it tries the respellings of `name-query.ts`, and when it matches more than a
- * first page returns without the page holding the name itself, it reads further down for it. Both
- * are side requests: Crossref failing one leaves the page the typed query got.
+ * matches nothing it tries the respellings of `name-query.ts`, and the first query to match
+ * answers. What the answer leaves out — the exact name further down its list, and the records
+ * that spell the name's apostrophe another way — is read by `name-checks.ts`. Every request after
+ * the typed one is a side request: Crossref failing it leaves the page already in hand.
  * @module services/crossref/name-search
  */
 
-import { type Context, z } from '@cyanheads/mcp-ts-core';
-import { bestEffort, type CrossrefClient, type RequestScope } from './crossref-client.js';
-import { normalizeText } from './markup-text.js';
+import type { Context } from '@cyanheads/mcp-ts-core';
 import {
-  FUNDER_SPELLING,
-  JOURNAL_SPELLING,
-  type NameSpelling,
-  nameKey,
-  respellings,
-} from './name-query.js';
+  bestEffort,
+  type CrossrefClient,
+  REQUEST_DEADLINE_MS,
+  type RequestScope,
+} from './crossref-client.js';
+import { checkNames, NAME_READ_ROWS, type NameChecks } from './name-checks.js';
+import { FUNDER_SPELLING, JOURNAL_SPELLING, type NameSpelling, respellings } from './name-query.js';
+import { funderEntry, journalEntry, type NameEntry } from './name-records.js';
 import type { CrossrefSingleMessage, RawCrossrefFunder, RawCrossrefJournal } from './types.js';
 
-/**
- * Rows the exact-match read asks for. Crossref ranks by relevance, not by equality, and an exact
- * title sat as deep as match 164 (`Science`, of 16,696) in the names measured; 200 journal records
- * are about 650 KB. A page this size or larger has read as much already.
- */
-const EXACT_READ_ROWS = 200;
-
-/** Crossref journals search options. `offset` applies to the title-query path only. */
-export type JournalsSearchOptions = {
+/** The parameters of a name search. */
+export type NameSearchOptions = {
   query?: string;
-  issn?: string;
   rows?: number;
   offset?: number;
+  /**
+   * Set when a lone match is to be taken as the record named, as the source of a works list is.
+   * Every other spelling of the name is then read first, and `identifiesOne` says what came of it.
+   */
+  mustIdentify?: boolean;
 };
 
-/** Crossref funders search options. `offset` applies to the name-query path only. */
-export type FundersSearchOptions = {
-  query?: string;
-  funderDoi?: string;
-  rows?: number;
-  offset?: number;
-};
+/** Crossref journals search options. Everything but `issn` applies to the title-query path only. */
+export type JournalsSearchOptions = NameSearchOptions & { issn?: string };
+
+/** Crossref funders search options. All but `funderDoi` apply to the name-query path only. */
+export type FundersSearchOptions = NameSearchOptions & { funderDoi?: string };
 
 /** What came of a query that matched nothing as typed. */
 export type Respelling =
-  /** `query` matched, and the page is its page. Records spelled as in `apart` are not among them. */
-  | { kind: 'matched'; query: string; apart: readonly string[] }
+  /** `query` matched, and the page is its page. */
+  | { kind: 'matched'; query: string }
   /** Nothing in `tried` matched either; empty when the query has no respelling. */
   | { kind: 'unmatched'; tried: readonly string[] }
-  /** Crossref did not answer for `query`, so whether it matches is unknown; `tried` did not. */
-  | { kind: 'unchecked'; query: string; tried: readonly string[] };
+  /**
+   * Crossref did not answer for `query`, so whether it matches is unknown, and `untried`, the
+   * respellings after it, were not sent; `tried`, those before it, matched nothing.
+   */
+  | {
+      kind: 'unchecked';
+      query: string;
+      untried: readonly string[];
+      tried: readonly string[];
+    };
 
-/** A record bearing the query as its name, or as the alternate name given. */
-export type ExactMatch = {
-  /** 1-based, in Crossref's order. */
-  position: number;
-  name: string | undefined;
-  /** The ISSN or registry ID that looks the record up; undefined when it has none registered. */
-  id: string | undefined;
-  alternateName?: string;
-};
-
-/** What the exact-match read settled. */
-export type ExactMatches =
-  | { kind: 'found'; matches: readonly ExactMatch[] }
-  /** Every match was read, and none bears the name. */
-  | { kind: 'none' };
-
-/** Result of a journal/funder name search, carrying the upstream total so callers can page. */
-export type ListSearchResult<T> = {
+/**
+ * Result of a journal/funder name search, carrying the upstream total so callers can page.
+ * `exact` is set only when the exact-match read ran and settled whether a match bears the name;
+ * `spellings`, only when another spelling of the name can hold records the page's list does not.
+ */
+export type ListSearchResult<T> = NameChecks & {
   totalResults: number;
   items: T[];
   /** Set only when the query as typed matched nothing. */
   respelling?: Respelling;
-  /** Set only when the exact-match read ran and settled whether a match bears the name. */
-  exact?: ExactMatches;
-};
-
-/** What a record is called and looked up by. */
-export type NameEntry = {
-  name: string | undefined;
-  alternateNames: readonly string[];
-  id: string | undefined;
 };
 
 /** One of the two name-search routes. */
@@ -90,34 +73,6 @@ type NameRoute = {
   spelling: NameSpelling;
   entry(record: unknown): NameEntry;
 };
-
-/** A deposited value in another shape reads as absent rather than failing the page around it. */
-const Text = z.string().optional().catch(undefined);
-const Texts = z.array(z.string().catch('')).catch([]);
-const JournalNames = z.object({ title: Text, ISSN: Texts, 'ISSN-L': Text }).catch({ ISSN: [] });
-const FunderNames = z.object({ name: Text, 'alt-names': Texts, id: Text }).catch({
-  'alt-names': [],
-});
-
-/** A journal's title, and the one ISSN to look it up by. */
-export function journalEntry(record: unknown): NameEntry {
-  const { title, ISSN, 'ISSN-L': linking } = JournalNames.parse(record);
-  return {
-    name: title === undefined ? undefined : normalizeText(title),
-    alternateNames: [],
-    id: linking ?? (ISSN[0] || undefined),
-  };
-}
-
-/** A funder's canonical name, its alternates, and its registry ID. */
-export function funderEntry(record: unknown): NameEntry {
-  const { name, 'alt-names': alternates, id } = FunderNames.parse(record);
-  return {
-    name: name === undefined ? undefined : normalizeText(name),
-    alternateNames: alternates.map(normalizeText),
-    id,
-  };
-}
 
 const JOURNALS: NameRoute = { path: '/journals', spelling: JOURNAL_SPELLING, entry: journalEntry };
 const FUNDERS: NameRoute = { path: '/funders', spelling: FUNDER_SPELLING, entry: funderEntry };
@@ -164,77 +119,89 @@ export async function searchFunders(
   return searchByName(client, FUNDERS, opts, ctx, scope);
 }
 
+/**
+ * Whether a `mustIdentify` search named one record: its query matched one, and no other spelling
+ * that was read holds another. One that went unread or unanswered does not decide it, and is the
+ * caller's to mention.
+ */
+export function identifiesOne({ totalResults, spellings = [] }: ListSearchResult<unknown>) {
+  return (
+    totalResults === 1 &&
+    spellings.every((other) => other.kind !== 'read' || other.totalResults <= other.repeats)
+  );
+}
+
 /** The parameters of one name-search page. */
-type NamePage = { query?: string; rows?: number; offset?: number };
+type NamePage = Pick<NameSearchOptions, 'query' | 'rows' | 'offset'>;
 
 /** The page of the first query to match: `query` as typed, then its respellings. */
 async function searchByName<T>(
   client: CrossrefClient,
   route: NameRoute,
-  { query, rows, offset }: NamePage,
+  { query, rows, offset, mustIdentify = false }: NameSearchOptions,
   ctx: Context,
   scope: RequestScope = {},
 ): Promise<ListSearchResult<T>> {
   const window = { ...(rows !== undefined && { rows }), ...(offset !== undefined && { offset }) };
   if (query === undefined) return listNames<T>(client, route, window, ctx, scope);
 
-  const sideRead = (page: NamePage) =>
-    bestEffort(listNames<T>(client, route, page, ctx, { ...scope, singleAttempt: true }), ctx);
+  const sideRead = (page: NamePage, deadline = scope.deadline) => {
+    const side = { ...scope, deadline, sideRequest: true };
+    return bestEffort(listNames<T>(client, route, page, ctx, side), ctx);
+  };
+  /** The page `matched` answered with, and what the reads beside it settled. */
+  const answer = async (
+    page: ListSearchResult<T>,
+    matched: string,
+    empty: readonly string[],
+  ): Promise<ListSearchResult<T>> => {
+    // A works list follows a lone match. It keeps the whole time one request may take, retries
+    // included, so a slow check never costs a caller the works of the record in hand.
+    const precedesWorks = mustIdentify && page.totalResults === 1;
+    const deadline = scope.deadline && {
+      ...scope.deadline,
+      endsAt: scope.deadline.endsAt - (precedesWorks ? REQUEST_DEADLINE_MS : 0),
+    };
+    const checks = await checkNames(
+      {
+        typed: query,
+        matched,
+        empty,
+        totalResults: page.totalResults,
+        entries: page.items.map(route.entry),
+        rows: rows ?? 0,
+        offset: offset ?? 0,
+        mustIdentify,
+      },
+      route.spelling,
+      async (name) => {
+        if (deadline && deadline.endsAt <= Date.now()) return;
+        const list = await sideRead({ query: name, rows: NAME_READ_ROWS }, deadline);
+        return list && { totalResults: list.totalResults, entries: list.items.map(route.entry) };
+      },
+    );
+    return { ...page, ...checks };
+  };
 
   const typed = await listNames<T>(client, route, { ...window, query }, ctx, scope);
-  if (typed.totalResults > 0) {
-    return withExactMatches(route, typed, { typed: query, sent: query, window }, sideRead);
-  }
+  if (typed.totalResults > 0) return answer(typed, query, []);
 
-  const { queries, byApostrophe } = respellings(query, route.spelling);
-  const tried: string[] = [];
-  for (const form of queries) {
+  const forms = respellings(query, route.spelling);
+  for (const [i, form] of forms.entries()) {
+    const tried = forms.slice(0, i);
     const page = await sideRead({ ...window, query: form });
     // The next form is not tried in its place: were this one to match on the call for the next
     // page, the two pages would be cut from different lists.
-    if (!page) return { ...typed, respelling: { kind: 'unchecked', query: form, tried } };
-    if (page.totalResults > 0) {
-      const apart = byApostrophe.filter((other) => other !== form && !tried.includes(other));
-      const search = { typed: query, sent: form, window };
-      return {
-        ...(await withExactMatches(route, page, search, sideRead)),
-        respelling: { kind: 'matched', query: form, apart },
-      };
+    if (!page) {
+      const untried = forms.slice(i + 1);
+      return { ...typed, respelling: { kind: 'unchecked', query: form, untried, tried } };
     }
-    tried.push(form);
+    if (page.totalResults > 0) {
+      const respelling = { kind: 'matched', query: form } as const;
+      return { ...(await answer(page, form, [query, ...tried])), respelling };
+    }
   }
-  return { ...typed, respelling: { kind: 'unmatched', tried } };
-}
-
-/**
- * `page` with the records that bear the typed name below it, on a first page that returns only
- * some of its matches and has no record so titled. An alternate name on the page does not stop the
- * read, since an unrelated funder can hold the abbreviation. The names are compared with the query
- * as typed, whose `&` a respelling has dropped.
- */
-async function withExactMatches<T>(
-  route: NameRoute,
-  page: ListSearchResult<T>,
-  search: { typed: string; sent: string; window: NamePage },
-  sideRead: (page: NamePage) => Promise<ListSearchResult<T> | undefined>,
-): Promise<ListSearchResult<T>> {
-  const { rows = 0, offset = 0 } = search.window;
-  const key = nameKey(search.typed);
-  const isWhole = page.items.length >= page.totalResults;
-  if (offset > 0 || isWhole || key === '' || rows >= EXACT_READ_ROWS) return page;
-  const bears = (name: string | undefined) => name !== undefined && nameKey(name) === key;
-  if (page.items.some((record) => bears(route.entry(record).name))) return page;
-
-  const read = await sideRead({ query: search.sent, rows: EXACT_READ_ROWS });
-  if (!read) return page;
-  const matches = read.items.flatMap((record, i): ExactMatch[] => {
-    const { name, alternateNames, id } = route.entry(record);
-    if (bears(name)) return [{ position: i + 1, name, id }];
-    const alternateName = alternateNames.find(bears);
-    return alternateName === undefined ? [] : [{ position: i + 1, name, id, alternateName }];
-  });
-  if (matches.length > 0) return { ...page, exact: { kind: 'found', matches } };
-  return read.items.length >= page.totalResults ? { ...page, exact: { kind: 'none' } } : page;
+  return { ...typed, respelling: { kind: 'unmatched', tried: forms } };
 }
 
 /** One page of a name-search route, or of its unfiltered listing when there is no `query`. */

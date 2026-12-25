@@ -1,6 +1,6 @@
 /**
- * @fileoverview How requests of one tool call run together: the deadline they share, the side
- * request sent once, and what a side request's failure costs the answer beside it. The real retry
+ * @fileoverview How requests of one tool call run together: the deadline they share, the bounds
+ * of a side request, and what its failure costs the answer beside it. The real retry
  * loop runs over a fetch fake on fake timers, so every elapsed time here is the client's own clock.
  * @module tests/services/crossref/crossref-client.test
  */
@@ -155,16 +155,49 @@ describe('a deadline several requests share', () => {
   });
 });
 
-describe('a request sent once', () => {
-  it.each([
-    { failure: '503', respond: status(503), reason: 'upstream_unavailable' },
-    { failure: '429', respond: status(429, { 'retry-after': '1' }), reason: 'rate_limited' },
-    { failure: '504', respond: status(504), reason: 'request_timeout' },
-  ])('is not retried after $failure', async ({ respond, reason }) => {
-    http.route({ match: CROSSREF, respond: () => respond() });
+describe('a side request', () => {
+  const tooMany = (retryAfter?: string) =>
+    status(429, retryAfter === undefined ? undefined : { 'retry-after': retryAfter });
+  const record = () => singleRecord({ title: 'Nature' });
+
+  /** Answer the nth request with the nth of `answers`, and every one after the last with it. */
+  function answerInTurn(...answers: ((request: Request) => Response | Promise<Response>)[]) {
+    let sent = 0;
+    http.route({
+      match: CROSSREF,
+      respond: (request) =>
+        (answers[Math.min(sent++, answers.length - 1)] as (typeof answers)[number])(request),
+    });
+  }
+
+  /** Send one, and note when it settles on the clock it started. */
+  function sideRequest(deadlineMs?: number) {
+    const began = Date.now();
+    const deadline =
+      deadlineMs === undefined ? undefined : { endsAt: began + deadlineMs, limitMs: 50_000 };
+    const state: { after?: number } = {};
     const call = track(
-      new CrossrefClient().request(PATH, createMockContext(), { singleAttempt: true }),
+      new CrossrefClient()
+        .request(PATH, createMockContext(), { deadline, sideRequest: true })
+        .finally(() => {
+          state.after = Date.now() - began;
+        }),
     );
+    return Object.assign(call, { took: () => state.after });
+  }
+
+  it.each([
+    { failure: 'a 503', respond: status(503), reason: 'upstream_unavailable' },
+    { failure: 'a 504', respond: status(504), reason: 'request_timeout' },
+    { failure: 'a 400', respond: status(400), reason: 'invalid_parameter' },
+    {
+      failure: 'a network failure',
+      respond: () => Promise.reject(new TypeError('fetch failed')),
+      reason: 'upstream_unavailable',
+    },
+  ])('is not retried after $failure', async ({ respond, reason }) => {
+    answerInTurn(respond, record);
+    const call = sideRequest();
     await vi.runAllTimersAsync();
 
     expect(call.error).toBeInstanceOf(McpError);
@@ -172,11 +205,89 @@ describe('a request sent once', () => {
     expect(http.calls).toHaveLength(1);
   });
 
-  it('answers like any other request when Crossref does', async () => {
-    http.route({ match: CROSSREF, respond: () => singleRecord({ title: 'Nature' }) });
+  it.each([
+    { answers: [tooMany('2')], waits: 2_000 },
+    { answers: [tooMany()], waits: 1_000 },
+    { answers: [tooMany('0')], waits: 0 },
+    { answers: [tooMany('2'), tooMany(), tooMany('5')], waits: 9_000 },
+  ])('is sent again $waits ms on, after 429s alone', async ({ answers, waits }) => {
+    answerInTurn(...answers, record);
+    const call = sideRequest();
+    await vi.runAllTimersAsync();
+
+    expect(call.value).toMatchObject({ message: { title: 'Nature' } });
+    expect(call.took()).toBe(waits);
+    expect(http.calls).toHaveLength(answers.length + 1);
+  });
+
+  it('ends on another failure met after a 429', async () => {
+    answerInTurn(tooMany('1'), status(503), record);
+    const call = sideRequest();
+    await vi.runAllTimersAsync();
+
+    expect(call.error).toMatchObject({ data: { reason: 'upstream_unavailable' } });
+    expect(call.took()).toBe(1_000);
+    expect(http.calls).toHaveLength(2);
+  });
+
+  it.each([
+    { label: 'each naming a 4 s wait', answers: [tooMany('4')], took: 8_000, requests: 3 },
+    { label: 'none naming a wait', answers: [tooMany()], took: 7_000, requests: 4 },
+    { label: 'naming a wait past the window', answers: [tooMany('11')], took: 0, requests: 1 },
+    { label: 'the last left hanging', answers: [tooMany('4'), hang], took: 10_000, requests: 2 },
+  ])(
+    'reports the 429 inside one CROSSREF_TIMEOUT_MS when 429s do not clear, $label',
+    async ({ answers, took, requests }) => {
+      answerInTurn(...answers);
+      const call = sideRequest();
+      await vi.runAllTimersAsync();
+
+      expect(call.error).toMatchObject({
+        code: JsonRpcErrorCode.RateLimited,
+        data: { reason: 'rate_limited' },
+      });
+      expect(call.took()).toBe(took);
+      expect(http.calls).toHaveLength(requests);
+    },
+  );
+
+  it('ends one CROSSREF_TIMEOUT_MS after it was sent when Crossref never answers', async () => {
+    answerInTurn(hang);
+    const call = sideRequest();
+    await vi.runAllTimersAsync();
+
+    expect(call.error).toMatchObject({ data: { reason: 'request_timeout' } });
+    expect(call.took()).toBe(10_000);
+    expect(http.calls).toHaveLength(1);
+  });
+
+  it.each([
+    { label: 'a retry', answers: [tooMany('2'), hang], took: 3_000, requests: 2 },
+    { label: 'a wait it has no time for', answers: [tooMany('4')], took: 0, requests: 1 },
+  ])("ends $label at what is left of the call's deadline", async ({ answers, took, requests }) => {
+    answerInTurn(...answers);
+    const call = sideRequest(3_000);
+    await vi.runAllTimersAsync();
+
+    expect(call.error).toMatchObject({ data: { reason: 'rate_limited' } });
+    expect(call.took()).toBe(took);
+    expect(http.calls).toHaveLength(requests);
+  });
+});
+
+describe('a caller already gone', () => {
+  it('hears the cancellation, and nothing is sent or logged', async () => {
+    const logWarn = vi.spyOn(logger, 'warning').mockImplementation(() => {});
+    http.route({ match: CROSSREF, respond: () => singleRecord({}) });
+    const controller = new AbortController();
+    controller.abort(new Error('caller cancelled'));
+
     await expect(
-      new CrossrefClient().request(PATH, createMockContext(), { singleAttempt: true }),
-    ).resolves.toMatchObject({ message: { title: 'Nature' } });
+      new CrossrefClient().request(PATH, createMockContext({ signal: controller.signal })),
+    ).rejects.toMatchObject({ code: JsonRpcErrorCode.RequestCancelled });
+    expect(http.calls).toHaveLength(0);
+    expect(logWarn).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
@@ -231,7 +342,7 @@ describe('bestEffort', () => {
     http.route({ match: CROSSREF, respond: () => status(code)() });
     const ctx = createMockContext();
     const call = track(
-      bestEffort(new CrossrefClient().request(PATH, ctx, { singleAttempt: true }), ctx),
+      bestEffort(new CrossrefClient().request(PATH, ctx, { sideRequest: true }), ctx),
     );
     await vi.runAllTimersAsync();
 
@@ -243,7 +354,7 @@ describe('bestEffort', () => {
     const ctx = createMockContext({ signal: controller.signal });
     http.route({ match: CROSSREF, respond: hang });
     const call = track(
-      bestEffort(new CrossrefClient().request(PATH, ctx, { singleAttempt: true }), ctx),
+      bestEffort(new CrossrefClient().request(PATH, ctx, { sideRequest: true }), ctx),
     );
     await vi.advanceTimersByTimeAsync(100);
     controller.abort(new Error('caller cancelled'));

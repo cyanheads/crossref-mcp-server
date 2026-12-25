@@ -18,8 +18,7 @@ import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 /**
  * HTTP 429 that the retry budget could not clear — the retries were spent; the upstream asked
  * for a wait longer than the budget, or than what was left of the request deadline, and
- * `withRetry` failed fast; or the deadline ran out on the attempt after it. A request sent once,
- * with no retries, raises it on its first 429.
+ * `withRetry` failed fast; or the deadline ran out on the attempt after it.
  *
  * Every 429 carries the hint {@link rateLimitHint} builds at the throw site. This `recovery` is
  * its text when the 429 carried no `Retry-After` header, so it names no interval and no

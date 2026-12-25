@@ -412,8 +412,73 @@ describe('the updates recorded against the works cited', () => {
     expect(batch?.results[2]).toMatchObject({ updates: [{ type: 'retraction' }] });
   });
 
+  const tooMany = (retryAfter?: string) =>
+    new Response('', { status: 429, headers: retryAfter ? { 'retry-after': retryAfter } : {} });
+
+  it.each([
+    { wait: 'the Retry-After it names', retryAfter: '3', answeredAt: 3_000 },
+    { wait: 'a second', retryAfter: undefined, answeredAt: 1_000 },
+  ])(
+    'are asked for again after a 429, once $wait has passed',
+    async ({ retryAfter, answeredAt }) => {
+      http.route(
+        { match: TRANSFORM, respond: citation },
+        {
+          match: UPDATE_CHECK,
+          respond: (request) =>
+            updateChecks().length === 1
+              ? tooMany(retryAfter)
+              : answerUpdates({ '10.1038/171737a0': [CORRECTION] })(request),
+        },
+      );
+      const state = start(['10.1038/171737a0']);
+      await vi.advanceTimersByTimeAsync(answeredAt - 1);
+      expect(state.settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+
+      expect(state.batch).toMatchObject({
+        updateCheckFailed: false,
+        results: [{ status: 'ok', updates: [{ type: 'correction' }] }],
+      });
+      expect(updateChecks()).toHaveLength(2);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it.each([
+    { retryAfter: '4', sentAt: [0, 4_000, 8_000], endsAt: 8_000 },
+    { retryAfter: undefined, sentAt: [0, 1_000, 3_000, 7_000], endsAt: 7_000 },
+    { retryAfter: '11', sentAt: [0], endsAt: 0 },
+  ])(
+    'are given up on inside one window when every answer is a 429 with Retry-After $retryAfter',
+    async ({ retryAfter, sentAt, endsAt }) => {
+      const at: number[] = [];
+      const began = Date.now();
+      http.route(
+        { match: TRANSFORM, respond: citation },
+        {
+          match: UPDATE_CHECK,
+          respond: () => {
+            at.push(Date.now() - began);
+            return tooMany(retryAfter);
+          },
+        },
+      );
+      const state = start(['10.1038/171737a0']);
+      await vi.advanceTimersByTimeAsync(endsAt);
+
+      expect(at).toEqual(sentAt);
+      expect(state.batch).toEqual({
+        numbering: 'none',
+        repeats: [],
+        updateCheckFailed: true,
+        results: [{ doi: '10.1038/171737a0', status: 'ok', citation: '@article{OK}' }],
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
   it.each<[string, () => Response | Promise<Response>]>([
-    ['a 429', () => new Response('', { status: 429, headers: { 'retry-after': '1' } })],
     ['a 503', () => status(503)],
     ['a 400', () => status(400)],
     ['a 414', () => status(414)],

@@ -8,7 +8,11 @@
 
 import { z } from '@cyanheads/mcp-ts-core';
 import { mdText } from '@/mcp-server/tools/markdown-text.js';
-import { titleText } from '@/mcp-server/tools/work-titles.js';
+import {
+  furtherTitleListLines,
+  projectParallelTitles,
+  titleFields,
+} from '@/mcp-server/tools/work-titles.js';
 import {
   PUBLISHED_VERSION_ROWS,
   type PublishedVersionsLookup,
@@ -34,6 +38,7 @@ const PublishedVersionSchema = z
       .describe(
         "Work title, with markup removed as this record's own title is. Omitted when the record deposits none.",
       ),
+    titles: titleFields.titles,
   })
   .describe('A work whose own record names this preprint in has-preprint');
 
@@ -49,13 +54,12 @@ export const publishedVersionFields = {
     ),
 };
 
-/** Project a work the published-version lookup found; its title reads as a work title does. */
+/** Project a work the published-version lookup found; its titles read as a record's own do. */
 function normalizePublishedVersion(work: RawPublishedVersion): PublishedVersion {
-  const title = titleText(work.title);
   return {
     doi: work.DOI,
     ...(work.type !== undefined && { type: work.type }),
-    ...(title !== undefined && { title }),
+    ...projectParallelTitles(work),
   };
 }
 
@@ -70,7 +74,8 @@ export function projectPublishedVersions(lookup: PublishedVersionsLookup | undef
 
 /**
  * The published versions as a labelled list — the DOI a reader copies first, then its type and
- * title. An empty list is an answer and gets a line saying so, which an absent one never does.
+ * title, with any further title on a line under it. An empty list is an answer and gets a line
+ * saying so, which an absent one never does.
  */
 export function publishedVersionsSection(versions: PublishedVersion[]): string[] {
   if (versions.length === 0) {
@@ -78,10 +83,10 @@ export function publishedVersionsSection(versions: PublishedVersion[]): string[]
   }
   return [
     '**Published versions:**',
-    ...versions.map((v) => {
+    ...versions.flatMap((v) => {
       const type = v.type !== undefined ? ` (${mdText(v.type)})` : '';
       const title = v.title !== undefined ? ` — ${mdText(v.title)}` : '';
-      return `- ${v.doi}${type}${title}`;
+      return [`- ${v.doi}${type}${title}`, ...furtherTitleListLines(v)];
     }),
   ];
 }

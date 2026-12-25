@@ -1014,6 +1014,12 @@ describe('getWorkTool', () => {
     ['a short title beside a blank subtitle', { subtitle: [''], 'short-title': ['Cas9'] }, 'Cas9'],
     ['a blank short title', { subtitle: [], 'short-title': [' '] }, undefined],
     ['neither', { subtitle: [], 'short-title': [] }, undefined],
+    ['several short titles and no subtitle', { 'short-title': ['', 'Cas9', 'Cas 9'] }, 'Cas9'],
+    [
+      'a subtitle after a blank one, beside a short title',
+      { subtitle: ['', 'Une revue'], 'short-title': ['Cas9'] },
+      'Une revue',
+    ],
   ])('reads the subtitle of a record depositing %s', async (_, deposit, subtitle) => {
     mockGetWork.mockResolvedValue(makeRawWork(deposit));
 
@@ -1022,6 +1028,7 @@ describe('getWorkTool', () => {
 
     expect('subtitle' in structured).toBe(subtitle !== undefined);
     expect(structured.subtitle).toBe(subtitle);
+    expect(structured).not.toHaveProperty('subtitles');
     expect(result.content.map(blockText).join('\n').split('\n').slice(0, 2)).toEqual([
       '## Cas9 in mammals',
       subtitle === undefined ? '' : `*${subtitle}*`,
@@ -2781,6 +2788,41 @@ describe('getWorkTool published versions', () => {
     expect(result.content.map(blockText).join('\n').split('\n')).toContain(
       '- 10.1000/b (journal-article)',
     );
+  });
+
+  it('returns every title of a published version, each further one under its row', async () => {
+    mockGetWork.mockResolvedValue(makePreprint());
+    mockPublishedVersions.mockResolvedValue({
+      kind: 'found',
+      total: 3,
+      works: [
+        { DOI: '10.1590/a', type: 'journal-article', title: ['Vírus', '<i>*Virus*</i>', 'فيروس'] },
+        { DOI: '10.1590/b', title: ['', 'Second'] },
+        { DOI: '10.1590/c', title: ['Once', ' Once '] },
+      ],
+    });
+
+    const { structured, lines } = await run();
+
+    expect(structured.publishedVersions).toEqual([
+      {
+        doi: '10.1590/a',
+        type: 'journal-article',
+        title: 'Vírus',
+        titles: ['Vírus', '*Virus*', 'فيروس'],
+      },
+      { doi: '10.1590/b', title: 'Second' },
+      { doi: '10.1590/c', title: 'Once' },
+    ]);
+    const label = lines.indexOf('**Published versions:**');
+    expect(lines.slice(label + 1, label + 7)).toEqual([
+      '- 10.1590/a (journal-article) — Vírus',
+      '  Other title: \\*Virus\\*',
+      '  Other title: فيروس',
+      '- 10.1590/b — Second',
+      '- 10.1590/c — Once',
+      '',
+    ]);
   });
 
   it('removes markup from a title as work titles are, and escapes what is left on content[]', async () => {
