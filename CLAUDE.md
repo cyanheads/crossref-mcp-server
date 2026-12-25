@@ -54,7 +54,7 @@ crossref-mcp-server wraps the [Crossref REST API](https://api.crossref.org/) to 
 - **Page-size inputs clamp by default (`CROSSREF_CLAMP_LIMITS=true`).** `pageSizeSchema()` omits `.max()` under the default posture so oversized `rows`, `authorLimit`, `funderLimit`, `limit`, and `dois` values reach the handler and clamp via `clampPageSize()` — emitting a `notice`, one `ctx.log.info`, and incrementing the bounded OTel counter `crossref.page_size.clamped`. Setting `CROSSREF_CLAMP_LIMITS=false` restores schema-level `.max()` rejection at each input's cap (including `crossref_search_works`'s two `rows` tiers: 500 when `fields` names `abstract` or `assertion` or is omitted, else 1000). Single-record `issn` and `funder_doi` lookups without `include_works` ignore `rows`.
 - **Citation formatting uses `/works/{doi}/transform` with bounded batch concurrency.** `crossref_format_citations` formats the first 25 distinct DOIs of up to 500 and returns the rest in `remainingDois` (`bibtex`, `ris`, or `text` with CSL `style` defaulting to `apa`, lowercased; ignored with a `notice` on `bibtex`/`ris`), converts deposited markup, reads the updates and titles of the cited works in one extra request whose failure never fails the call, numbers numbered styles across the batch (the titles tell a label from a title that opens with a 1; without them only bracketed labels are numbered and `notice` says so), runs up to 3 concurrent requests with `CROSSREF_MAILTO` set (1 anonymous) under a 45 s batch deadline (`CROSSREF_TIMEOUT_MS` when longer), follows HTTP 308 aliases, returns per-item `doi_not_found` (without calling `doi.org/doiRA/`), `format_unavailable` (a 406 that does not name `style-not-found`), and partial transient failures, and aborts call-level on `style_not_found`, exhausted `rate_limited`, or total transient outage.
 - **A not-found DOI costs up to two more requests, both to `https://doi.org`.** The registry lookup (`https://doi.org/doiRA/{doi}`) names the agency — using the cleaned-up `lookupDoi` when that was tried and also missed; when it names DataCite, JaLC, mEDRA, KISTI, or OP, one more request to `https://doi.org/{doi}` asks for CSL-JSON, inside the same one-timeout window as the registry lookup, and the citation reaches `data.citation` and the message. Every other outcome leaves the error as it was without one.
-- **Every Crossref request settles within one 25 s deadline** (`CROSSREF_TIMEOUT_MS` when longer) across its attempts, backoffs, and honored `Retry-After` waits. A tool call that chains requests (`crossref_get_work`, `crossref_get_references`, both name searches) also shares one 50 s deadline opened with `svc.openCall()`, and a citation batch has its 45 s one, each raised the same way. A spent deadline reports the last completed attempt's 429, else the failure it left no room to retry, else `request_timeout`; `retry_deadline_exceeded` never leaves the service. An attempt that hits `CROSSREF_TIMEOUT_MS` is still not retried.
+- **Every Crossref request settles within one 25 s deadline** (`CROSSREF_TIMEOUT_MS` when longer) across its attempts, backoffs, and honored `Retry-After` waits. A tool call that chains requests (`crossref_get_work`, `crossref_get_references`, both name searches) also shares one 50 s deadline opened with `svc.openCall()`, and a citation batch has its 45 s one, each raised the same way. A side request the answer can do without (`RequestScope.sideRequest`, read through `bestEffort`) gets one `CROSSREF_TIMEOUT_MS` in all and retries only a 429. A spent deadline reports the last completed attempt's 429, else the failure it left no room to retry, else `request_timeout`; `retry_deadline_exceeded` never leaves the service. An attempt that hits `CROSSREF_TIMEOUT_MS` is still not retried.
 
 ---
 
@@ -245,7 +245,9 @@ src/
       crossref-service.ts               # CrossrefService facade the tools call
       doi.ts                            # parseDoi / parseFunderId / resolveWork / stripTrailingDoiPunctuation
       doi-registry.ts                   # doi.org agency and citation lookup after a 404
+      name-checks.ts                    # Exact-name read and the check of other apostrophe spellings
       name-query.ts                     # Name respellings and the exact-name comparison
+      name-records.ts                   # What a journal or funder record is called and identified by
       name-search.ts                    # /journals and /funders lookups and name searches
       paging.ts                         # Offset ceilings and continuation
       published-versions.ts             # Works naming a preprint
@@ -254,8 +256,10 @@ src/
       works-query.ts                    # Works-list query strings and result envelope
       date-parts.ts                     # parseDateParts / formatDateParts / resolveWorkDate / resolveWorkSummaryDate
       html-entities.ts                  # HTML5 named character reference table + single-pass decode
+      inline-separator.ts               # What an inline tag leaves behind; small caps inside a word
       link-text.ts                      # A link element's text, read once per closer, for the href check
-      markup-text.ts                    # normalizeText / normalizeMarkupText / normalizeAbstract / normalizeReferenceText, the strip passes and tag tables
+      markup-elements.ts                # Element names and their separator classes
+      markup-text.ts                    # normalizeText / normalizeMarkupText / normalizeAbstract / normalizeReferenceText, the strip passes
       mathml.ts                         # MathML region → TeX annotation, else linear notation
       types.ts                          # Crossref domain types (Work, Reference, Journal, Funder)
       upstream-errors.ts                # Upstream/transport error contract + throw-site factory
@@ -272,7 +276,7 @@ src/
       work-contributors.ts              # authors / editors / translators / institutions
       work-published-versions.ts        # publishedVersions field and notice
       work-relations.ts                 # relations grouping
-      work-titles.ts                    # title / originalTitle / subtitle / container titles
+      work-titles.ts                    # title(s) / originalTitle / subtitle(s) / container titles
       works-list.ts                     # Journal and funder works-list row and page
       grant-rows.ts                     # GRANT_TITLE_NOTICE / hasUntitledGrant — the notice for a works-list grant row with no title
       markdown-text.ts                  # mdText / mdTextAtLineStart / mdTextInHeading — the content[] escape

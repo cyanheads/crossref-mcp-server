@@ -4,7 +4,7 @@ description: Judgment for the crossref_* tools — confirming a citation match, 
 license: Apache-2.0
 metadata:
   author: cyanheads
-  version: "1.4"
+  version: "1.5"
 ---
 
 ## Scope
@@ -30,7 +30,7 @@ Reach elsewhere for:
 
 ## Gates
 
-- **A bibliographic hit is a candidate, not a match.** crossref_search_works ranks results for any citation string, including one for a work that does not exist, and same-titled records (reprints, later items) rank beside the original. Before adopting a DOI, confirm title, first author, year, and container against the citation. Scores rank one query's results and carry no threshold across queries.
+- **A bibliographic hit is a candidate, not a match.** crossref_search_works ranks results for any citation string, including one for a work that does not exist, and same-titled records (reprints, later items) rank beside the original. Before adopting a DOI, confirm title, first author, year, and container against the citation. A record's `title` can be in another language than the citation; `titles`, where present, lists the others. Scores rank one query's results and carry no threshold across queries.
 - **Absent is not "none".** A missing abstract, reference list, funder, ORCID, or affiliation means the publisher did not deposit it. Before reporting that a venue lacks something, read the `coverage` fractions on its crossref_search_journals or crossref_get_member record — a venue that deposits no funding metadata is invisible to the `funder` filter however many of its papers name a funder. The same holds for a work: a missing `clinicalTrialNumbers`, `assertions`, or `relations` means none was deposited, not that the work reports no trial or has no related version.
 - **A DOI's prefix names who first registered it, not who owns it now.** A journal that changes publisher keeps its DOIs, and they move to the new member, so crossref_get_prefix on the DOI's own prefix can name the former publisher, and the record's `publisher` field is the depositor's text. The current owner is the `memberId` crossref_get_work returns for the DOI; pass it to crossref_get_member for the publisher record.
 - **Say which funder scope a count uses.** The funded-works list on crossref_search_funders includes the funder's registry descendants; the `funder` filter on crossref_search_works counts only works asserting that exact ID. Neither counts a work that names the funder by ROR alone; `{"ror-id":"<ROR>"}` finds those (the ROR is in `funders[].ror` from crossref_get_work) but also matches author affiliations, so its total is not a funding count. The filter and the list both count every grant DOI a funder registers. The funder record's `worksCount` is the filter's total less those grant records, so it reads lower; for a count without grants under other filters, call crossref_search_works with `rows: 0` and subtract from `totalResults` the `Grant` count of `facets` `{"type-name":"*"}` (or the `totalResults` of the same call with `"type":"grant"` added). Across sub-agencies, `descendantWorksCount` is the list's total less its grants. For a filtered count that includes sub-agencies, look the funder up by `funder_doi`, which returns its `descendants`, and OR the funder's ID with every one of them in the `funder` filter — that reproduces the list's scope and takes the other filters. Works registered against a superseded ID sit in neither the list nor the filter: the lookup's `replaces` IDs, OR'd in the same way, count the funder's whole history.
