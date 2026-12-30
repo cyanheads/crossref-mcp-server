@@ -203,8 +203,8 @@ export async function formatCitations(
   );
   const finished = citations.map((citation, index) => {
     const work = works?.get(cited[index]?.recordDoi.toLowerCase() ?? '');
-    return options.format === 'text' && work !== undefined && lacksEditor(work)
-      ? dropBlankEditor(citation)
+    return options.format === 'text' && work !== undefined
+      ? withoutBlankEditor(citation, work)
       : citation;
   });
 
@@ -229,14 +229,15 @@ export async function formatCitations(
 }
 
 /**
- * Whether every editor's label in a work's citation is one Crossref printed for a missing name: the
- * work has no editor, and no title of its own or its container holds what looks like such a label.
+ * A citation less the editor's labels Crossref printed for a missing name. It stays as it is when the
+ * work has an editor, or when a title of its own or its container holds what looks like such a label.
  */
-function lacksEditor({ containerTitles, hasEditor, titles }: CitedWork): boolean {
-  return (
-    !hasEditor &&
-    ![...titles, ...containerTitles].some((title) => holdsBlankLabel(normalizeMarkupText(title)))
-  );
+function withoutBlankEditor(citation: string, work: CitedWork): string {
+  if (work.hasEditor) return citation;
+  const titles = work.titles.map(normalizeMarkupText);
+  const containerTitles = work.containerTitles.map(normalizeMarkupText);
+  if ([...titles, ...containerTitles].some(holdsBlankLabel)) return citation;
+  return dropBlankEditor(citation, titles, containerTitles);
 }
 
 /**

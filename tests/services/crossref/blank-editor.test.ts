@@ -10,6 +10,9 @@ import { describe, expect, it } from 'vitest';
 import { dropBlankEditor, holdsBlankLabel } from '@/services/crossref/blank-editor.js';
 import { expectLinearScaling, repeatTo } from '../../helpers/scaling.js';
 
+/** A citation read whole, as one of a style that opens with the title is. */
+const dropAnywhere = (citation: string) => dropBlankEditor(citation, [citation], []);
+
 describe('dropBlankEditor', () => {
   /** Each pair is the text either side of the label, as one style wrote it. */
   it.each([
@@ -43,7 +46,9 @@ describe('dropBlankEditor', () => {
       'No. 6096, American Association',
     ],
   ])('%s: a label inside', (_style, printed, expected) => {
-    expect(dropBlankEditor(`Jinek M. Title: ${printed}`)).toBe(`Jinek M. Title: ${expected}`);
+    expect(dropBlankEditor(`Jinek M. Title: ${printed}`, ['Title'], [])).toBe(
+      `Jinek M. Title: ${expected}`,
+    );
   });
 
   it.each([
@@ -56,7 +61,7 @@ describe('dropBlankEditor', () => {
     ['shock', '1. (Ed): News briefing', '1. News briefing'],
     ['journal-of-the-american-heart-association', '1., ed. News briefing', '1. News briefing'],
   ])('%s: a label where the names would open the citation', (_style, printed, expected) => {
-    expect(dropBlankEditor(printed)).toBe(expected);
+    expect(dropBlankEditor(printed, ['News briefing'], ['Nature'])).toBe(expected);
   });
 
   /** What the label follows can itself end in the label's word, as `10.53591/iqd.v6i02.345` does. */
@@ -66,15 +71,56 @@ describe('dropBlankEditor', () => {
     ['cse-citation-name', 'Letter from the Editor , editor. Ingeniería', 'Ingeniería'],
   ])('%s: the label alone, after %j', (_style, printed, container) => {
     const title = printed.slice(0, 'Letter from the Editor'.length);
-    expect(dropBlankEditor(`1. Duque FJ. ${printed}. 2024`)).toBe(
+    expect(dropBlankEditor(`1. Duque FJ. ${printed}. 2024`, [title], [container])).toBe(
       `1. Duque FJ. ${title}. ${container}. 2024`,
     );
   });
 
   it('takes out more than one', () => {
-    expect(dropBlankEditor(', ed. 2010. “News.” Nature, edited by , vol. 463')).toBe(
-      '2010. “News.” Nature, vol. 463',
-    );
+    expect(
+      dropBlankEditor(', ed. 2010. “News.” Nature, edited by , vol. 463', ['News'], ['Nature']),
+    ).toBe('2010. “News.” Nature, vol. 463');
+  });
+
+  /** Names deposited with the word in them, as the works named print them. */
+  it.each([
+    [
+      '10.14195/978-989-26-1861-6, chicago-author-date',
+      'Lorson, Peter C. (ed. ), Susana (ed. ) Jorge, and Ellen (ed. ) Haustein. 2019. European Public Sector Accouting.',
+      'Lorson, Peter C. (ed. ), Susana (ed. ) Jorge, and Ellen (ed. ) Haustein. 2019. European Public Sector Accouting.',
+      ['European public sector accouting'],
+      [],
+    ],
+    [
+      '10.1016/s0003-2670(00)80242-1, harvard-cite-them-right',
+      'Bertrand (Eds.), O. (1991) “Protein-dye interactions: developments and applications,” Analytica Chimica Acta. Edited by , 245.',
+      'Bertrand (Eds.), O. (1991) “Protein-dye interactions: developments and applications,” Analytica Chimica Acta, 245.',
+      ['Protein-dye interactions: developments and applications'],
+      ['Analytica Chimica Acta'],
+    ],
+    [
+      'a style that prints the container and not the title',
+      'Bertrand (Eds.), O. Science, edited by , 337.',
+      'Bertrand (Eds.), O. Science, 337.',
+      ['A title'],
+      ['Science'],
+    ],
+    [
+      'a style that prints neither',
+      'Bertrand (Eds.), O. 1991, edited by , 337.',
+      'Bertrand (Eds.), O. 1991, edited by , 337.',
+      ['A title'],
+      ['Science'],
+    ],
+    [
+      'a title that a name holds',
+      'Bart (ed.), O. Art. Science, edited by , 337.',
+      'Bart (ed.), O. Art. Science, 337.',
+      ['Art'],
+      ['Science'],
+    ],
+  ])('leaves the names before the title alone: %s', (_name, printed, expected, titles, holders) => {
+    expect(dropBlankEditor(printed, titles, holders)).toBe(expected);
   });
 
   it.each([
@@ -94,16 +140,32 @@ describe('dropBlankEditor', () => {
     'Yong E. Editorial. Edited volumes by the reader. Nature, 2nd ed. 2010.',
     'Medina, E. Edición. Nature (2010).',
   ])('leaves %j as it is', (citation) => {
-    expect(dropBlankEditor(citation)).toBe(citation);
+    expect(dropAnywhere(citation)).toBe(citation);
   });
 
   it.each([' ', ' ,', '( ', ', ed', ' in', '1 ('])(
     'reads a long run of %j in linear time',
     (unit) => {
-      expectLinearScaling((size) => repeatTo(unit, size), dropBlankEditor);
+      expectLinearScaling(
+        (size) => repeatTo(unit, size),
+        (run) => {
+          dropBlankEditor(run, [], []);
+          dropBlankEditor(`T ${run}`, ['T'], []);
+        },
+      );
     },
     0,
   );
+});
+
+describe('a title looked for in a long citation', () => {
+  it('is found, or not, in linear time', () => {
+    const title = 'a'.repeat(20);
+    expectLinearScaling(
+      (size) => `x${repeatTo('a', size - 1)}`,
+      (run) => dropBlankEditor(run, [title, `${title.slice(1)}b`], []),
+    );
+  }, 0);
 });
 
 describe('holdsBlankLabel', () => {

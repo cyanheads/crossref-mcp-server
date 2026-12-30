@@ -6,7 +6,10 @@
  * work with no authors, which the styles open with its editors instead.
  *
  * What is left of the label is taken out with the punctuation that belonged to it. A caller applies
- * this to a work it knows to have no editor: `Moyar, Dean, ed.` is a label with its name.
+ * this to a work it knows to have no editor: `Moyar, Dean, ed.` is a label with its name. A
+ * publisher can also deposit the word inside an author's name (`Mrkvicová (ed.)`), where it is the
+ * only record that the person edited the work. No style prints a blank label among the authors: it
+ * opens the citation in their place, or follows the title.
  * @module services/crossref/blank-editor
  */
 
@@ -35,11 +38,12 @@ const OPENING = new RegExp(
 );
 
 /**
- * A label further on, which only what stands beside it shows to be blank: brackets with nothing else
+ * A label past the names, which only what stands beside it shows to be blank: brackets with nothing else
  * in them, a comma that follows no word, `in` before it, or a mark right after `edited by`. After a
- * comma that a name can follow (`Lucas, Richard E., Ed Diener`) it is a `BARE` one or `Ed.,`, and
- * after plain text it is `edited by` alone, since a title can end in the noun (`Letter to the
- * Editor. , ed. Science`). A run of spaces is read from its first, once, so a long one costs one scan.
+ * comma that a name can follow, as in a style that opens with the title, it is a `BARE` one or
+ * `Ed.,`, and after plain text it is `edited by` alone, since a title can end in the noun (`Letter to
+ * the Editor. , ed. Science`). A run of spaces is read from its first, once, so a long one costs one
+ * scan.
  */
 const WITHIN = new RegExp(
   [
@@ -62,13 +66,58 @@ export function holdsBlankLabel(text: string): boolean {
   return OPENING.test(text) || WITHIN.test(text);
 }
 
-/** A citation of a work without editors, less every label printed for the missing ones. */
-export function dropBlankEditor(citation: string): string {
-  let text = citation.replace(OPENING, (_, number?: string) => (number ? `${number} ` : ''));
-  for (let blank = WITHIN.exec(text); blank !== null; blank = WITHIN.exec(text)) {
-    text = join(text.slice(0, blank.index), blank[0], text.slice(blank.index + blank[0].length));
+/**
+ * A citation of a work without editors, less every label printed for the missing ones. `titles` are
+ * those of the work and `containerTitles` those of what holds it, which show where the names end. A
+ * citation that prints neither keeps all but a label that opens it.
+ */
+export function dropBlankEditor(
+  citation: string,
+  titles: readonly string[],
+  containerTitles: readonly string[],
+): string {
+  const text = citation.replace(OPENING, (_, number?: string) => (number ? `${number} ` : ''));
+  const start = firstTitle(text, titles) ?? firstTitle(text, containerTitles);
+  if (start === undefined) return text;
+  let rest = text.slice(start);
+  for (let blank = WITHIN.exec(rest); blank !== null; blank = WITHIN.exec(rest)) {
+    rest = join(rest.slice(0, blank.index), blank[0], rest.slice(blank.index + blank[0].length));
   }
-  return text;
+  return text.slice(0, start) + rest;
+}
+
+/**
+ * How much of a title is looked for, in letters and digits. A style can print its own short form of
+ * the rest, and this much of one is not found among names.
+ */
+const TITLE_REACH = 20;
+
+/** Where the first of `titles` starts in `text`, whatever case and punctuation the style gave it. */
+function firstTitle(text: string, titles: readonly string[]): number | undefined {
+  const { letters, offsets } = lettersOf(text);
+  const starts = titles.flatMap((title) => {
+    const wanted = lettersOf(title).letters.slice(0, TITLE_REACH);
+    if (wanted === '') return [];
+    for (let at = letters.indexOf(wanted); at !== -1; at = letters.indexOf(wanted, at + 1)) {
+      const start = offsets[at] as number;
+      // A short title (`Art`) can sit inside a name (`Bart`), so it has to start a word.
+      if (!/[\p{L}\p{N}]$/u.test(text.slice(Math.max(0, start - 2), start))) return [start];
+    }
+    return [];
+  });
+  return starts.length > 0 ? Math.min(...starts) : undefined;
+}
+
+/** The letters and digits of `text` in lower case, with the offset in `text` each comes from. */
+function lettersOf(text: string): { letters: string; offsets: number[] } {
+  let letters = '';
+  const offsets: number[] = [];
+  for (const { 0: char, index } of text.matchAll(/[\p{L}\p{N}]/gu)) {
+    const lower = char.toLowerCase();
+    letters += lower;
+    for (let i = 0; i < lower.length; i++) offsets.push(index);
+  }
+  return { letters, offsets };
 }
 
 /**
