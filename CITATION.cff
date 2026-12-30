@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: crossref-mcp-server
-abstract: "Resolve DOIs, search 190M+ scholarly works, and fetch references via the Crossref REST API. STDIO or Streamable HTTP."
+abstract: "Model Context Protocol (MCP) server for the Crossref REST API, providing DOI resolution, works search, outgoing reference lists, citation formatting (BibTeX, RIS, CSL styles), and journal, funder, and publisher lookup."
 type: software
 authors:
   - family-names: Hand
