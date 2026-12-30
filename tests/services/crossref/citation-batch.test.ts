@@ -250,13 +250,27 @@ describe('a DOI Crossref has no record of', () => {
 describe('the label of an editor the work does not have', () => {
   const DOI = '10.1126/science.1225829';
   const PRINTED = 'Jinek, Martin, et al. “A Title.” Science, edited by , vol. 337, 2012.';
+  /** The titles `PRINTED` holds, without which no label past the names comes out of it. */
+  const RECORD = { title: ['A Title'], 'container-title': ['Science'] };
+  /** The one citation, its work answered as `row` cut to the names asked for, as Crossref does. */
   const cite = async (
     row: Record<string, unknown> | undefined,
-    format: 'text' | 'ris' = 'text',
+    { format = 'text', printed = PRINTED }: { format?: 'text' | 'ris'; printed?: string } = {},
   ) => {
     http.route(
-      { match: TRANSFORM, respond: () => new Response(PRINTED) },
-      { match: UPDATE_CHECK, respond: () => (row ? workList([{ DOI, ...row }]) : status(503)) },
+      { match: TRANSFORM, respond: () => new Response(printed) },
+      {
+        match: UPDATE_CHECK,
+        respond: ({ url }) => {
+          if (!row) return status(503);
+          const names = new URL(url).searchParams.get('select')?.split(',') ?? [];
+          return workList([
+            Object.fromEntries(
+              Object.entries({ DOI, ...row }).filter(([key]) => names.includes(key)),
+            ),
+          ]);
+        },
+      },
     );
     const { results } = await formatCitations(
       new CrossrefClient(),
@@ -267,19 +281,69 @@ describe('the label of an editor the work does not have', () => {
     return results[0];
   };
 
-  it('comes out once the record says there is none', async () => {
-    expect(await cite({ title: ['A Title'], 'container-title': ['Science'] })).toMatchObject({
+  it.each([
+    ['the record says there is none', RECORD],
+    ['its title is deposited with markup', { title: ['<i>A</i> Title'] }],
+  ])('comes out when %s', async (_, row) => {
+    expect(await cite(row)).toMatchObject({
       citation: 'Jinek, Martin, et al. “A Title.” Science, vol. 337, 2012.',
     });
   });
 
   it.each([
-    ['the work has an editor', { editor: [{ family: 'Moyar' }] }, 'text'],
-    ['a title of its own reads like one', { title: ['Smith , ed. Handbook'] }, 'text'],
+    ['the work has an editor', { ...RECORD, editor: [{ family: 'Moyar' }] }, 'text'],
+    [
+      'a title of its own reads like one',
+      { ...RECORD, 'original-title': ['Smith , ed. Handbook'] },
+      'text',
+    ],
+    [
+      'the title of what holds it reads like one',
+      { ...RECORD, 'container-title': ['Smith , ed. Handbook'] },
+      'text',
+    ],
     ['the work could not be read', undefined, 'text'],
-    ['the format is not styled text', { title: ['A Title'] }, 'ris'],
+    ['the format is not styled text', RECORD, 'ris'],
   ] as const)('stays when %s', async (_, row, format) => {
-    expect(await cite(row, format)).toMatchObject({ citation: PRINTED });
+    expect(await cite(row, { format })).toMatchObject({ citation: PRINTED });
+  });
+
+  /**
+   * The styles open the citation of a work without authors with its editors. A first author can be
+   * deposited as the word itself, as on `10.1088/0957-0233/11/7/704` and `10.3233/ajw230016`.
+   */
+  it.each([
+    [
+      'comes out from where the authors would be when there are none',
+      ', editor. “A Title.” Science, edited by , vol. 337, 2012.',
+      RECORD,
+      '“A Title.” Science, vol. 337, 2012.',
+    ],
+    [
+      'stays as the first author, before other names',
+      '(eds), M. Kochsiek and M. Gläser. 2000. “A Title.” Science, edited by , vol. 337.',
+      { ...RECORD, author: [{ given: 'M Kochsiek and M Gläser', family: '(eds)' }] },
+      '(eds), M. Kochsiek and M. Gläser. 2000. “A Title.” Science, vol. 337.',
+    ],
+    [
+      'stays as the only author',
+      'editor. (2023). A Title. Science, 337.',
+      { ...RECORD, author: [{ family: 'editor' }] },
+      'editor. (2023). A Title. Science, 337.',
+    ],
+  ])('%s', async (_, printed, row, expected) => {
+    expect(await cite(row, { printed })).toMatchObject({ citation: expected });
+  });
+
+  /** A page of large-collaboration papers holds megabytes of authors, and the check has 10 s. */
+  it.each([
+    ['text', PRINTED, false],
+    ['text', ', editor. “A Title.” Science, vol. 337, 2012.', true],
+    ['ris', ', editor. “A Title.” Science, vol. 337, 2012.', false],
+  ] as const)('asks for the authors of %s %j: %s', async (format, printed, asked) => {
+    await cite(RECORD, { format, printed });
+    const select = new URL(updateChecks()[0]?.url ?? '').searchParams.get('select')?.split(',');
+    expect(select?.includes('author')).toBe(asked);
   });
 });
 

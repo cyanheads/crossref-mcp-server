@@ -7,7 +7,7 @@
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { McpError, requestCancelled } from '@cyanheads/mcp-ts-core/errors';
-import { dropBlankEditor, holdsBlankLabel } from './blank-editor.js';
+import { dropBlankEditor, holdsBlankLabel, opensWithLabel } from './blank-editor.js';
 import {
   readBoundedText,
   SERVER_ERROR_BODY_LIMIT_BYTES,
@@ -154,8 +154,9 @@ type SettledCitation =
  *    spellings found as one DOI are one item (`foldRepeats`).
  * 2. Turn the markup each citation carries into text (`normalizeCitationMarkup`).
  * 3. Read the works cited (`readCitedWorks`), for the updates recorded against them and their
- *    titles. This waits until every citation has settled: only then are the DOIs known, and the
- *    anonymous pool takes one request at a time.
+ *    titles, and for whether they have authors when a citation opens with an editor's label. This
+ *    waits until every citation has settled: only then are the DOIs known, and the anonymous pool
+ *    takes one request at a time.
  * 4. Number the citations of a numbered style (`numberCitations`), every one of which comes as
  *    number 1, formatted in a request of its own. The titles tell such a label from a title that
  *    opens with a 1.
@@ -189,6 +190,7 @@ export async function formatCitations(
   }
 
   const cited = settled.filter((item) => item.kind === 'cited');
+  const texts = cited.map((item) => normalizeCitationMarkup(item.citation, options.format));
   const works = outOfTime(deadline)
     ? undefined
     : await readCitedWorks(
@@ -196,9 +198,10 @@ export async function formatCitations(
         cited.map((item) => item.recordDoi),
         ctx,
         { deadline },
+        options.format === 'text' && texts.some(opensWithLabel),
       );
   const { citations, numbering } = numberCitations(
-    cited.map((item) => normalizeCitationMarkup(item.citation, options.format)),
+    texts,
     cited.map((item) => works?.get(item.recordDoi.toLowerCase())?.titles),
   );
   const finished = citations.map((citation, index) => {
@@ -237,7 +240,7 @@ function withoutBlankEditor(citation: string, work: CitedWork): string {
   const titles = work.titles.map(normalizeMarkupText);
   const containerTitles = work.containerTitles.map(normalizeMarkupText);
   if ([...titles, ...containerTitles].some(holdsBlankLabel)) return citation;
-  return dropBlankEditor(citation, titles, containerTitles);
+  return dropBlankEditor(citation, titles, containerTitles, work.hasAuthor);
 }
 
 /**

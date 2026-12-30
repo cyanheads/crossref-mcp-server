@@ -7,11 +7,15 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { dropBlankEditor, holdsBlankLabel } from '@/services/crossref/blank-editor.js';
+import {
+  dropBlankEditor,
+  holdsBlankLabel,
+  opensWithLabel,
+} from '@/services/crossref/blank-editor.js';
 import { expectLinearScaling, repeatTo } from '../../helpers/scaling.js';
 
-/** A citation read whole, as one of a style that opens with the title is. */
-const dropAnywhere = (citation: string) => dropBlankEditor(citation, [citation], []);
+/** A citation read whole, from a label that opens it on, as one that opens with the title is. */
+const dropAnywhere = (citation: string) => dropBlankEditor(citation, [citation], [], false);
 
 describe('dropBlankEditor', () => {
   /** Each pair is the text either side of the label, as one style wrote it. */
@@ -46,7 +50,7 @@ describe('dropBlankEditor', () => {
       'No. 6096, American Association',
     ],
   ])('%s: a label inside', (_style, printed, expected) => {
-    expect(dropBlankEditor(`Jinek M. Title: ${printed}`, ['Title'], [])).toBe(
+    expect(dropBlankEditor(`Jinek M. Title: ${printed}`, ['Title'], [], true)).toBe(
       `Jinek M. Title: ${expected}`,
     );
   });
@@ -61,7 +65,11 @@ describe('dropBlankEditor', () => {
     ['shock', '1. (Ed): News briefing', '1. News briefing'],
     ['journal-of-the-american-heart-association', '1., ed. News briefing', '1. News briefing'],
   ])('%s: a label where the names would open the citation', (_style, printed, expected) => {
-    expect(dropBlankEditor(printed, ['News briefing'], ['Nature'])).toBe(expected);
+    expect(opensWithLabel(printed)).toBe(true);
+    expect(dropBlankEditor(printed, ['News briefing'], ['Nature'], false)).toBe(expected);
+    // The first author's name on a work that has one, and either on a work not known to have none.
+    expect(dropBlankEditor(printed, ['News briefing'], ['Nature'], true)).toBe(printed);
+    expect(dropBlankEditor(printed, ['News briefing'], ['Nature'], undefined)).toBe(printed);
   });
 
   /** What the label follows can itself end in the label's word, as `10.53591/iqd.v6i02.345` does. */
@@ -71,15 +79,16 @@ describe('dropBlankEditor', () => {
     ['cse-citation-name', 'Letter from the Editor , editor. Ingeniería', 'Ingeniería'],
   ])('%s: the label alone, after %j', (_style, printed, container) => {
     const title = printed.slice(0, 'Letter from the Editor'.length);
-    expect(dropBlankEditor(`1. Duque FJ. ${printed}. 2024`, [title], [container])).toBe(
+    expect(dropBlankEditor(`1. Duque FJ. ${printed}. 2024`, [title], [container], true)).toBe(
       `1. Duque FJ. ${title}. ${container}. 2024`,
     );
   });
 
   it('takes out more than one', () => {
-    expect(
-      dropBlankEditor(', ed. 2010. “News.” Nature, edited by , vol. 463', ['News'], ['Nature']),
-    ).toBe('2010. “News.” Nature, vol. 463');
+    const printed = ', ed. 2010. “News.” Nature, edited by , vol. 463';
+    expect(dropBlankEditor(printed, ['News'], ['Nature'], false)).toBe(
+      '2010. “News.” Nature, vol. 463',
+    );
   });
 
   /** Names deposited with the word in them, as the works named print them. */
@@ -97,6 +106,13 @@ describe('dropBlankEditor', () => {
       'Bertrand (Eds.), O. (1991) “Protein-dye interactions: developments and applications,” Analytica Chimica Acta, 245.',
       ['Protein-dye interactions: developments and applications'],
       ['Analytica Chimica Acta'],
+    ],
+    [
+      '10.1088/0952-4746/18/3/027, modern-language-association',
+      '(eds), L. Wei et al. “High Levels of Natural Radiation.” Journal of Radiological Protection, edited by , vol. 18.',
+      '(eds), L. Wei et al. “High Levels of Natural Radiation.” Journal of Radiological Protection, vol. 18.',
+      ['High Levels of Natural Radiation'],
+      ['Journal of Radiological Protection'],
     ],
     [
       'a style that prints the container and not the title',
@@ -120,7 +136,7 @@ describe('dropBlankEditor', () => {
       ['Science'],
     ],
   ])('leaves the names before the title alone: %s', (_name, printed, expected, titles, holders) => {
-    expect(dropBlankEditor(printed, titles, holders)).toBe(expected);
+    expect(dropBlankEditor(printed, titles, holders, true)).toBe(expected);
   });
 
   it.each([
@@ -149,8 +165,8 @@ describe('dropBlankEditor', () => {
       expectLinearScaling(
         (size) => repeatTo(unit, size),
         (run) => {
-          dropBlankEditor(run, [], []);
-          dropBlankEditor(`T ${run}`, ['T'], []);
+          dropBlankEditor(run, [], [], false);
+          dropBlankEditor(`T ${run}`, ['T'], [], false);
         },
       );
     },
@@ -163,7 +179,7 @@ describe('a title looked for in a long citation', () => {
     const title = 'a'.repeat(20);
     expectLinearScaling(
       (size) => `x${repeatTo('a', size - 1)}`,
-      (run) => dropBlankEditor(run, [title, `${title.slice(1)}b`], []),
+      (run) => dropBlankEditor(run, [title, `${title.slice(1)}b`], [], true),
     );
   }, 0);
 });

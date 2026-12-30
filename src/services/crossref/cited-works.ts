@@ -1,8 +1,8 @@
 /**
  * @fileoverview What a citation batch needs to know of the works it cites and no citation says: the
  * updates Crossref records against each — retractions, corrections, expressions of concern — its
- * titles, and whether it has an editor, read in one `/works` request for all of them. A side
- * request: the citations stand without it.
+ * titles, and whether it has an editor or an author, read in one `/works` request for all of them. A
+ * side request: the citations stand without it.
  * @module services/crossref/cited-works
  */
 
@@ -21,6 +21,7 @@ const CitedWorkSchema = z.object({
   title: z.array(z.string()).default([]),
   'original-title': z.array(z.string()).default([]),
   'container-title': z.array(z.string()).default([]),
+  author: z.array(z.unknown()).default([]),
   editor: z.array(z.unknown()).default([]),
   'updated-by': z
     .array(
@@ -41,6 +42,8 @@ const CitedWorkSchema = z.object({
 export interface CitedWork {
   /** The journal, or the book and its series, as deposited. */
   readonly containerTitles: readonly string[];
+  /** Absent when the authors were not asked for. */
+  readonly hasAuthor?: boolean;
   readonly hasEditor: boolean;
   /** Titles and original titles, as deposited. */
   readonly titles: readonly string[];
@@ -54,12 +57,16 @@ export interface CitedWork {
  * Only a DOI Crossref holds a record under gets a row, so an alias is asked about as its prime
  * DOI. A DOI containing a comma is not asked about: Crossref splits a filter on commas with no
  * escape, and refuses the whole filter over the piece that is left.
+ *
+ * `withAuthors` asks whether each work has an author. Crossref answers with the whole list, so 25
+ * papers of a large collaboration come to 8 MB instead of 6 KB, and to 8 of the 10 s a request gets.
  */
 export async function readCitedWorks(
   client: CrossrefClient,
   dois: readonly string[],
   ctx: Context,
   scope: RequestScope,
+  withAuthors: boolean,
 ): Promise<ReadonlyMap<string, CitedWork> | undefined> {
   const asked = new Map(
     dois.filter((doi) => !doi.includes(',')).map((doi) => [doi.toLowerCase(), doi]),
@@ -68,7 +75,14 @@ export async function readCitedWorks(
 
   const params = worksSearchParams({
     filter: { doi: [...asked.values()].join(',doi:') },
-    fields: ['title', 'original-title', 'container-title', 'editor', 'updated-by'],
+    fields: [
+      'title',
+      'original-title',
+      'container-title',
+      'editor',
+      'updated-by',
+      ...(withAuthors ? ['author'] : []),
+    ],
     // Crossref's default page of 20 is short of a full batch.
     rows: asked.size,
   });
@@ -93,6 +107,7 @@ export async function readCitedWorks(
     const work = row.data;
     works.set(work.DOI.toLowerCase(), {
       containerTitles: work['container-title'],
+      ...(withAuthors && { hasAuthor: work.author.length > 0 }),
       hasEditor: work.editor.length > 0,
       titles: [...work.title, ...work['original-title']],
       updates: work['updated-by'],

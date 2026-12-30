@@ -67,16 +67,30 @@ export function holdsBlankLabel(text: string): boolean {
 }
 
 /**
+ * Whether a citation opens with what is a blank label on a work without authors. On one that has
+ * some it is the first author's name as deposited: `(eds), M. Kochsiek and M. Gläser`, as
+ * `10.1088/0957-0233/11/7/704` has it.
+ */
+export function opensWithLabel(citation: string): boolean {
+  return OPENING.test(citation);
+}
+
+/**
  * A citation of a work without editors, less every label printed for the missing ones. `titles` are
  * those of the work and `containerTitles` those of what holds it, which show where the names end. A
- * citation that prints neither keeps all but a label that opens it.
+ * citation that prints neither keeps every label past its opening. One at the opening comes out only
+ * where `hasAuthor` is `false`; `undefined` is a work whose authors were not asked for.
  */
 export function dropBlankEditor(
   citation: string,
   titles: readonly string[],
   containerTitles: readonly string[],
+  hasAuthor: boolean | undefined,
 ): string {
-  const text = citation.replace(OPENING, (_, number?: string) => (number ? `${number} ` : ''));
+  const text =
+    hasAuthor === false
+      ? citation.replace(OPENING, (_, number?: string) => (number ? `${number} ` : ''))
+      : citation;
   const start = firstTitle(text, titles) ?? firstTitle(text, containerTitles);
   if (start === undefined) return text;
   let rest = text.slice(start);
