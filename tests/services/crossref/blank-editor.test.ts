@@ -50,7 +50,7 @@ describe('dropBlankEditor', () => {
       'No. 6096, American Association',
     ],
   ])('%s: a label inside', (_style, printed, expected) => {
-    expect(dropBlankEditor(`Jinek M. Title: ${printed}`, ['Title'], [], true)).toBe(
+    expect(dropBlankEditor(`Jinek M. Title: ${printed}`, ['Title'], ['Science'], true)).toBe(
       `Jinek M. Title: ${expected}`,
     );
   });
@@ -139,6 +139,61 @@ describe('dropBlankEditor', () => {
     expect(dropBlankEditor(printed, titles, holders, true)).toBe(expected);
   });
 
+  /** Styles that print the title and then the authors, or the authors again, as each prints them. */
+  it.each([
+    [
+      'art-libraries-society-of-north-america-arlisna-reviews',
+      '“Comprehensive Mass Metrology” by Peter C. (ed.) Lorson, and Susana (Ed.) Jorge. Edited by . Science. 11.',
+      '“Comprehensive Mass Metrology” by Peter C. (ed.) Lorson, and Susana (Ed.) Jorge. Science. 11.',
+    ],
+    [
+      'gost-r-7-0-5-2008-numeric-alphabetical',
+      '1. Bertrand (Eds.) O. Comprehensive Mass Metrology / O. Bertrand (Eds.), Coimbra, 2020.',
+      '1. Bertrand (Eds.) O. Comprehensive Mass Metrology / O. Bertrand (Eds.), Coimbra, 2020.',
+    ],
+    [
+      'spip-cite',
+      '<cite|journal|title=Comprehensive Mass Metrology |authors=Lorson, Peter C. (ed.); Jorge, Susana M., ed. |journal=Science >',
+      '<cite|journal|title=Comprehensive Mass Metrology |authors=Lorson, Peter C. (ed.); Jorge, Susana M., ed. |journal=Science >',
+    ],
+    [
+      'an author the title opens with',
+      'World Health Organization (ed.). World Health Organization report. Science, edited by , 3.',
+      'World Health Organization (ed.). World Health Organization report. Science, 3.',
+    ],
+    [
+      'a blank label past the names',
+      'Comprehensive Mass Metrology. Bertrand (Eds.) O. In: (ed.), Science (ed.), 11.',
+      'Comprehensive Mass Metrology. Bertrand (Eds.) O. In: Science, 11.',
+    ],
+  ])('leaves the names after the title alone: %s', (_name, printed, expected) => {
+    const titles = ['Comprehensive Mass Metrology', 'World Health Organization report'];
+    expect(dropBlankEditor(printed, titles, ['Science'], true)).toBe(expected);
+  });
+
+  it.each([
+    ['the title', 'Smith J. Comprehensive Mass Metrology (ed.), 11.', 'Metrology, 11.'],
+    [
+      'the title, before its number',
+      'Smith J. Comprehensive Mass Metrology (, Ed.). 11.',
+      'Metrology. 11.',
+    ],
+    [
+      'a publisher, the label with a comma',
+      'Smith J. Comprehensive Mass Metrology. Coimbra ( , Ed.). 11.',
+      'Coimbra. 11.',
+    ],
+    [
+      'what holds the work',
+      'Smith J. Comprehensive Mass Metrology. Science (Eds.), 11.',
+      'Science, 11.',
+    ],
+    ['`by`', 'Smith J. Comprehensive Mass Metrology. Edited by (editor). 11.', 'Metrology. 11.'],
+  ])('takes out brackets right after %s', (_name, printed, end) => {
+    const left = dropBlankEditor(printed, ['Comprehensive Mass Metrology'], ['Science'], true);
+    expect(left.endsWith(end)).toBe(true);
+  });
+
   it.each([
     'Yong, Ed. “How Science Beat the Virus.” The Atlantic, 2021.',
     'Yong, Ed, and Ed Smith. 2021. “A Title.” Science 1: 2.',
@@ -159,7 +214,7 @@ describe('dropBlankEditor', () => {
     expect(dropAnywhere(citation)).toBe(citation);
   });
 
-  it.each([' ', ' ,', '( ', ', ed', ' in', '1 ('])(
+  it.each([' ', ' ,', '( ', ', ed', ' in', '1 (', ' Lee (ed.)', ' J., ed.,'])(
     'reads a long run of %j in linear time',
     (unit) => {
       expectLinearScaling(

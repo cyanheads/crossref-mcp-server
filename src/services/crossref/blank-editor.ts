@@ -9,7 +9,8 @@
  * this to a work it knows to have no editor: `Moyar, Dean, ed.` is a label with its name. A
  * publisher can also deposit the word inside an author's name (`Mrkvicová (ed.)`), where it is the
  * only record that the person edited the work. No style prints a blank label among the authors: it
- * opens the citation in their place, or follows the title.
+ * opens the citation in their place, or follows the title. A few styles print the title first and the
+ * authors after it, so past the title a label right after a name stays too.
  * @module services/crossref/blank-editor
  */
 
@@ -55,15 +56,21 @@ const WITHIN = new RegExp(
     String.raw`(?:,|(?<![\s,]))\s+${EDITED_BY}(?=\s+[.,])`,
     String.raw`(?<!\s)\s+${EDITED_BY}(?=[.,])`,
   ].join('|'),
-  'iu',
+  'giu',
 );
+
+/** An initial that ends a name: `Peter C.`. */
+const INITIAL = /(?<!\p{L})\p{Lu}\.$/u;
+
+/** A word, of a name or not, but not the `in` or `by` that a name follows. */
+const WORD = /(?<!(?<!\p{L})(?:in|by))(?<=\p{L})$/iu;
 
 /** Text that ends a clause already, inside a closing quote or not. */
 const CLAUSE_END = /[.,:;?!][”’"]?$/;
 
 /** Whether `text`, a title for one, holds what would be read as a blank label. */
 export function holdsBlankLabel(text: string): boolean {
-  return OPENING.test(text) || WITHIN.test(text);
+  return OPENING.test(text) || labelFrom(text, 0) !== null;
 }
 
 /**
@@ -93,11 +100,39 @@ export function dropBlankEditor(
       : citation;
   const start = firstTitle(text, titles) ?? firstTitle(text, containerTitles);
   if (start === undefined) return text;
+  const holders = [...titles, ...containerTitles].map((title) => lettersOf(title).letters);
   let rest = text.slice(start);
-  for (let blank = WITHIN.exec(rest); blank !== null; blank = WITHIN.exec(rest)) {
-    rest = join(rest.slice(0, blank.index), blank[0], rest.slice(blank.index + blank[0].length));
+  let read = 0;
+  for (let label = labelFrom(rest, 0); label !== null; label = labelFrom(rest, read)) {
+    const before = rest.slice(0, label.index);
+    const end = label.index + label[0].length;
+    if (followsName(before, label[0], holders)) read = end;
+    else rest = join(before, label[0], rest.slice(end));
   }
   return text.slice(0, start) + rest;
+}
+
+/** The first label past the names in `text`, from `offset` on. */
+function labelFrom(text: string, offset: number): RegExpExecArray | null {
+  WITHIN.lastIndex = offset;
+  return WITHIN.exec(text);
+}
+
+/**
+ * Whether a label is part of the name before it: `Title / O. Bertrand (Eds.), Coimbra`. Such a label
+ * is in brackets, with no comma, after a word or an initial, or it follows an initial and a comma.
+ * Right after the end of a title, given in `holders` as `lettersOf` it, it is blank. After any other
+ * word nothing tells it from a name's, so it stays.
+ */
+function followsName(before: string, label: string, holders: readonly string[]): boolean {
+  const tail = before.slice(-2 * TITLE_REACH);
+  const bracketed = /^\s*[([](?!\s*,)/.test(label);
+  const named = INITIAL.test(tail)
+    ? bracketed || label.startsWith(',')
+    : bracketed && WORD.test(tail);
+  if (!named) return false;
+  const { letters } = lettersOf(tail);
+  return !holders.some((title) => title !== '' && letters.endsWith(title.slice(-TITLE_REACH)));
 }
 
 /**
