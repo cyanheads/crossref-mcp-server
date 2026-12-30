@@ -42,8 +42,8 @@ export const ROWS_CEILING = 1000;
  */
 export const SEARCH_WORKS_ROWS_CAP = 500;
 /**
- * Cap on crossref_search_works `authorLimit`, per work, on the author list and the editor list
- * alike: six whole consortium author lists pass 0.6 MB, and the longest editor list found has 10.
+ * Cap on crossref_search_works `authorLimit`, per work, on the author, editor, and contributor
+ * lists alike: six whole consortium author lists pass 0.6 MB, and the longest editor list found has 10.
  */
 export const SEARCH_WORKS_AUTHOR_LIMIT_CAP = 500;
 /** Cap on crossref_search_works `funderLimit`, per work: above the longest list found, 381. */

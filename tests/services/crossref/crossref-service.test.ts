@@ -855,7 +855,7 @@ describe('CrossrefService', () => {
       status: 'ok',
       'message-type': 'journal',
       'message-version': '1.0.0',
-      message: { title: 'Nature', 'ISSN-L': '0028-0836' },
+      message: { title: 'Nature', ISSN: ['0028-0836'] },
     });
 
     const result = await service.searchJournals(

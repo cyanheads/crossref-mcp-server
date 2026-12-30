@@ -101,7 +101,6 @@ describe('searchFundersTool', () => {
     mockSearchFunders.mockResolvedValue(funderList([RAW_FUNDER]));
     mockGetFunderWorks.mockResolvedValue({
       totalResults: 250000,
-      itemsPerPage: 10,
       items: [
         { DOI: '10.1038/s41586-024-0001-1', type: 'journal-article', title: ['NSF-funded work'] },
       ],
@@ -196,7 +195,7 @@ describe('searchFundersTool', () => {
   it('surfaces the successor on a deprecated funder resolved by query', async () => {
     const ctx = createMockContext({ errors: searchFundersTool.errors });
     mockSearchFunders.mockResolvedValue(funderList([RAW_DEPRECATED_FUNDER]));
-    mockGetFunderWorks.mockResolvedValue({ totalResults: 965, itemsPerPage: 10, items: [] });
+    mockGetFunderWorks.mockResolvedValue({ totalResults: 965, items: [] });
 
     const input = searchFundersTool.input.parse({
       query: 'China Sponsorship Council',
@@ -340,7 +339,6 @@ describe('searchFundersTool', () => {
     );
     mockGetFunderWorks.mockResolvedValue({
       totalResults: 1,
-      itemsPerPage: 10,
       items: [
         { DOI: '10.1039/d5cs00921a', type: 'journal-article', title: ['<i>In vivo</i>\n  assay'] },
       ],
@@ -362,7 +360,6 @@ describe('searchFundersTool', () => {
     mockSearchFunders.mockResolvedValue(funderList([{ name: 'Some Funder', location: 'Country' }]));
     mockGetFunderWorks.mockResolvedValue({
       totalResults: 100,
-      itemsPerPage: 10,
       items: [],
     });
 
@@ -597,7 +594,6 @@ describe('searchFundersTool', () => {
       mockSearchFunders.mockResolvedValue(funderList([RAW_FUNDER], 1));
       mockGetFunderWorks.mockResolvedValue({
         totalResults: 559017,
-        itemsPerPage: 2,
         items: [{ DOI: '10.1038/a' }, { DOI: '10.1038/b' }],
       });
 
@@ -625,7 +621,6 @@ describe('searchFundersTool', () => {
       mockSearchFunders.mockResolvedValue(funderList([RAW_FUNDER], 1));
       mockGetFunderWorks.mockResolvedValue({
         totalResults: 559017,
-        itemsPerPage: 10,
         items: Array.from({ length: 10 }, (_, i) => ({ DOI: `10.1038/x${i}` })),
       });
 
@@ -657,7 +652,6 @@ describe('searchFundersTool', () => {
       mockSearchFunders.mockResolvedValue(funderList([RAW_FUNDER], 1));
       mockGetFunderWorks.mockResolvedValue({
         totalResults: 2,
-        itemsPerPage: 10,
         items: [{ DOI: '10.1038/a' }, { DOI: '10.1038/b' }],
       });
 
@@ -678,7 +672,6 @@ describe('searchFundersTool', () => {
       mockSearchFunders.mockResolvedValue(funderList([RAW_FUNDER], 1));
       mockGetFunderWorks.mockResolvedValue({
         totalResults: 559033,
-        itemsPerPage: 2,
         items: [{ DOI: '10.1038/a' }, { DOI: '10.1038/b' }],
         nextCursor: 'AoJw8P3T3fACPBhodHRwOi8vZHguZG9pLm9yZy8xMC4xMDM4L2E=',
       });
@@ -711,7 +704,6 @@ describe('searchFundersTool', () => {
       mockSearchFunders.mockResolvedValue(funderList([RAW_FUNDER], 1));
       mockGetFunderWorks.mockResolvedValue({
         totalResults: 559033,
-        itemsPerPage: 2,
         items: [{ DOI: '10.1038/a' }, { DOI: '10.1038/b' }],
       });
 
@@ -760,7 +752,6 @@ describe('searchFundersTool', () => {
       mockSearchFunders.mockResolvedValue(funderList([RAW_FUNDER], 1));
       mockGetFunderWorks.mockResolvedValue({
         totalResults: 559033,
-        itemsPerPage: 2,
         items: [{ DOI: '10.1038/c' }, { DOI: '10.1038/d' }],
         nextCursor: 'page-three-token',
       });
@@ -790,7 +781,6 @@ describe('searchFundersTool', () => {
       // Crossref has handed a token back on the empty page past the end — the empty page is the signal.
       mockGetFunderWorks.mockResolvedValue({
         totalResults: 559033,
-        itemsPerPage: 2,
         items: [],
         nextCursor: 'a-token-that-yields-nothing',
       });
@@ -829,7 +819,7 @@ describe('searchFundersTool', () => {
     it('accepts a cursor alongside the works_offset schema default', async () => {
       const ctx = createMockContext({ errors: searchFundersTool.errors });
       mockSearchFunders.mockResolvedValue(funderList([RAW_FUNDER], 1));
-      mockGetFunderWorks.mockResolvedValue({ totalResults: 5, itemsPerPage: 10, items: [] });
+      mockGetFunderWorks.mockResolvedValue({ totalResults: 5, items: [] });
 
       // works_offset defaults to 0, so every cursor call carries one. Zero is the start of the
       // list and is never sent upstream — rejecting it would make the cursor input unusable.
@@ -846,7 +836,6 @@ describe('searchFundersTool', () => {
       mockSearchFunders.mockResolvedValue(funderList([RAW_FUNDER], 1));
       mockGetFunderWorks.mockResolvedValue({
         totalResults: 559033,
-        itemsPerPage: 1,
         items: [{ DOI: '10.1038/a' }],
         nextCursor: 'wire-token',
       });
@@ -1080,7 +1069,7 @@ describe('searchFundersTool', () => {
     it('does not throw ambiguous_funder when funder_doi pins the target', async () => {
       const ctx = createMockContext({ errors: searchFundersTool.errors });
       mockSearchFunders.mockResolvedValue(funderList([RAW_FUNDER], 1));
-      mockGetFunderWorks.mockResolvedValue({ totalResults: 5, itemsPerPage: 10, items: [] });
+      mockGetFunderWorks.mockResolvedValue({ totalResults: 5, items: [] });
 
       const input = searchFundersTool.input.parse({
         funder_doi: '10.13039/100000001',
@@ -1796,12 +1785,15 @@ describe('searchFundersTool registry descendants', () => {
    */
   it('says every count and list leaves out works naming the funder only by ROR, and where they are', () => {
     const funder = searchFundersTool.output.shape.funders.element.shape;
+    for (const description of [
+      funder.descendantWorksCount.description,
+      searchFundersTool.enrichment?.fundedWorksTotal?.description,
+    ]) {
+      expect(description).toContain('Reads registry IDs alone, as worksCount does.');
+    }
     const descriptions = {
       include_works: searchFundersTool.input.shape.include_works.description,
-      fundedWorks: searchFundersTool.output.shape.fundedWorks.description,
       worksCount: funder.worksCount.description,
-      descendantWorksCount: funder.descendantWorksCount.description,
-      fundedWorksTotal: searchFundersTool.enrichment?.fundedWorksTotal?.description,
     };
     for (const [field, description] of Object.entries(descriptions)) {
       expect(description, field).toContain('works that name the funder by Funder Registry ID');
@@ -1917,14 +1909,13 @@ describe('searchFundersTool registry work count and replaced IDs', () => {
 
   it('never calls the lookup count the ID-alone total in the tool description', () => {
     expect(searchFundersTool.description).not.toContain('work count of the ID alone');
-    expect(searchFundersTool.description).toContain("the Funder Registry's own work count");
+    expect(searchFundersTool.description).toContain('adds work counts, grants left out');
   });
 
   it('says in the tool description that the list and the funder filter count grant records', () => {
     expect(searchFundersTool.description).toContain(
-      'Both it and that filter count the grant DOIs a funder registers',
+      'which a crossref_search_works funder filter counts only when given their IDs; both count grants',
     );
-    expect(searchFundersTool.description).toContain('descendantWorksCount');
   });
 });
 

@@ -125,6 +125,15 @@ function labelled(originalTitle: string): string {
   return `${mdText(originalTitle)} (original title)`;
 }
 
+/** Every container name a record carries, each once, for a line of `content[]`. */
+export function containerNames(w: {
+  containerTitle?: string | undefined;
+  containerTitles?: readonly string[] | undefined;
+}): string[] {
+  const first = w.containerTitle ? [w.containerTitle] : [];
+  return [...new Set([...first, ...(w.containerTitles ?? [])])];
+}
+
 /**
  * The text of a work's heading line: its title, else its original title with a label, else its
  * DOI. The label ends the line, so a `#` run before it closes no heading and needs no escape.

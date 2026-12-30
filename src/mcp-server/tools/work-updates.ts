@@ -1,18 +1,20 @@
 /**
  * @fileoverview The post-publication update links a work record carries — `updated-by` (the
  * notices issued against it) and `update-to` (the works it is itself a notice for) — as one pair
- * of output fields, one projection, and one Markdown list per field. Both crossref_get_work and
- * crossref_search_works return them, and sharing the pieces is what keeps the two tools naming,
- * describing, and rendering an update entry identically.
+ * of output fields, one projection, and one Markdown list per field. crossref_get_work,
+ * crossref_search_works, and crossref_format_citations return them, and sharing the pieces is what
+ * keeps the tools naming, describing, and rendering an update entry identically. An entry's
+ * `reasons` come from outside the record, and `retraction-reasons.ts` sets them after projection.
  * @module mcp-server/tools/work-updates
  */
 
 import { z } from '@cyanheads/mcp-ts-core';
 import { mdText } from '@/mcp-server/tools/markdown-text.js';
+import { SUPPLIES_REASONS } from '@/mcp-server/tools/retraction-reasons.js';
 import { formatDateParts, parseDateParts } from '@/services/crossref/date-parts.js';
 import type { CrossrefUpdate, RawCrossrefWork } from '@/services/crossref/types.js';
 
-const UpdateSchema = z
+const UpdateWithReasonsSchema = z
   .object({
     doi: z
       .string()
@@ -33,6 +35,12 @@ const UpdateSchema = z
       .string()
       .optional()
       .describe('Retraction Watch record ID. Present only on retraction-watch entries.'),
+    reasons: z
+      .array(z.string().describe('Reason in the words of Retraction Watch'))
+      .optional()
+      .describe(
+        'Why the update was issued, as Retraction Watch records it, e.g. "Error in Analyses" or "Paper Mill". Present only on retraction-watch entries. One without it is not an update without a reason: notice says when the reasons were not read, or that the data does not hold the record.',
+      ),
     updated: z
       .object({
         year: z.number().optional().describe('Year'),
@@ -44,8 +52,23 @@ const UpdateSchema = z
   })
   .describe('Update link');
 
-/** One update link as both tools return it. */
-export type Update = z.infer<typeof UpdateSchema>;
+/**
+ * The entry as this server advertises it. A server that supplies no reasons leaves the field out,
+ * since a caller can't turn it on, and one that is never filled reads as a retraction no one gave a
+ * reason for.
+ */
+const UpdateSchema = SUPPLIES_REASONS
+  ? UpdateWithReasonsSchema
+  : UpdateWithReasonsSchema.omit({ reasons: true }).describe('Update link');
+
+/** One update link as every tool returns it. */
+export type Update = z.infer<typeof UpdateWithReasonsSchema>;
+
+/** The update links of one work: the notices issued against it, and the works it is a notice for. */
+export type WorkUpdates = {
+  updatedBy?: Update[] | undefined;
+  updateTo?: Update[] | undefined;
+};
 
 /** The update output fields, spread into a work's output schema. */
 export const updateFields = {
@@ -92,18 +115,16 @@ export function projectUpdates(raw: Pick<RawCrossrefWork, 'updated-by' | 'update
   };
 }
 
-/** An update link's line: the DOI a reader copies first, then what kind of update and whose. */
+/** An update link's line: the DOI a reader copies first, then what kind of update, whose, and why. */
 function updateLine(u: Update): string {
   const record = u.recordId !== undefined ? `, record ${u.recordId}` : '';
   const date = u.updated ? `, ${formatDateParts(u.updated)}` : '';
-  return `- ${u.doi} — ${mdText(u.type)} (${mdText(u.source)}${record})${date}`;
+  const reasons = u.reasons ? ` — reasons: ${u.reasons.map(mdText).join('; ')}` : '';
+  return `- ${u.doi} — ${mdText(u.type)} (${mdText(u.source)}${record})${date}${reasons}`;
 }
 
 /** The labelled Markdown list for each update field the work carries, `updatedBy` first. */
-export function updateSections(w: {
-  updatedBy?: Update[] | undefined;
-  updateTo?: Update[] | undefined;
-}): string[][] {
+export function updateSections(w: WorkUpdates): string[][] {
   return [
     w.updatedBy && ['**Updated by:**', ...w.updatedBy.map(updateLine)],
     w.updateTo && ['**Update notice for:**', ...w.updateTo.map(updateLine)],

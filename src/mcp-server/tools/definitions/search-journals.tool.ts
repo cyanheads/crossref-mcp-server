@@ -63,6 +63,7 @@ import {
 } from '@/services/crossref/paging.js';
 import type { RawCrossrefJournal } from '@/services/crossref/types.js';
 import {
+  CURSOR_START,
   INVALID_CURSOR,
   INVALID_PARAMETER,
   REQUEST_TOO_LONG,
@@ -73,12 +74,6 @@ import { readableIssns } from '@/services/crossref/works-query.js';
 const JournalSchema = z
   .object({
     title: z.string().optional().describe('Journal title'),
-    issnL: z
-      .string()
-      .optional()
-      .describe(
-        'Linking ISSN (ISSN-L). Crossref journal records do not carry one, so this is normally absent; issnTypes says which ISSN is print and which electronic.',
-      ),
     issn: z.array(z.string()).optional().describe('All ISSN variants for this journal'),
     issnTypes: z
       .array(
@@ -97,7 +92,10 @@ const JournalSchema = z
       .optional()
       .describe('Each ISSN with its form — print or electronic'),
     publisher: z.string().optional().describe('Publisher name'),
-    totalDois: z.number().optional().describe('Total registered DOIs in this journal'),
+    totalDois: z
+      .number()
+      .optional()
+      .describe('Works in this journal with an issued date (current + backfile)'),
     currentDois: z
       .number()
       .optional()
@@ -107,7 +105,7 @@ const JournalSchema = z
       .array(CoverageEntrySchema)
       .optional()
       .describe(
-        'Per-category metadata deposit coverage for this journal — each a 0–1 fraction split into current and backfile DOIs. Signals how completely the journal deposits abstracts, references, ORCIDs, funders, licenses, and similar metadata. A window with no DOIs reports every fraction as 0, so read each fraction beside currentDois and backfileDois.',
+        'Per-category metadata deposit coverage for this journal — each a 0–1 share of the works with an issued date, split into current and backfile ones. Signals how completely the journal deposits abstracts, references, ORCIDs, funders, licenses, and similar metadata. A window with no DOIs reports every fraction as 0, so read each fraction beside currentDois and backfileDois.',
       ),
     doisByYear: z
       .array(
@@ -128,7 +126,7 @@ const JournalSchema = z
 export const searchJournalsTool = tool('crossref_search_journals', {
   title: 'Search Journals',
   description:
-    'Finds Crossref journal records by ISSN or title query. Provide issn for an exact single-journal lookup, or query for title-based search returning up to rows results. Title-query results page with offset — the nextOffset enrichment carries the value for the following page, up to offset + rows = 100000. Set include_works to true to also return a page of the matched journal\'s most recent works — the works deposited under any of its ISSNs, whichever one you passed; that list pages two ways, in two orders. works_offset is the simple one: newest published first, capped ten times lower at works_offset + rows = 10000, and its pages can repeat or skip works that share a publication date. works_cursor has no ceiling and reaches the whole works list without repeats, newest registered first — ordered by the date each DOI was registered with Crossref: pass works_cursor="*" on the first call, then chain the nextWorksCursor token from each response. The two cannot be combined, and a cursor walk always starts at the most recently registered work — it cannot resume from an offset. Returns journal metadata: title, publisher, ISSNs with their print or electronic form, DOI counts (total, current, backfile), and per-category metadata deposit coverage — how completely the journal deposits abstracts, references, ORCIDs, funders, licenses, and similar metadata. An issn lookup also returns DOI counts by issued year.',
+    'Finds journals in Crossref by issn (one exact journal) or by words in the title (query). Returns title, publisher, ISSNs, DOI counts, and metadata coverage: of the works with an issued date, the share deposited with abstracts, references, ORCIDs, funders, licenses, and similar. An issn lookup adds DOI counts by year. include_works adds a page of the journal\'s latest works, under any of its ISSNs, and needs a single match. works_offset pages it newest published first, stops at 10,000, and can repeat or skip works; works_cursor="*" reads the whole list, newest registered first, by chaining nextWorksCursor. The list takes no filters: for a date range or type, use crossref_search_works with an issn filter.',
   annotations: { readOnlyHint: true, openWorldHint: true },
 
   errors: [
@@ -363,6 +361,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
         'works_offset_too_large',
         `works_offset ${input.works_offset} is at or past the ${WORKS_OFFSET_CAP}-record ceiling Crossref puts on works_offset + rows on a journal works list, so no works page starts there.`,
         { worksOffset: input.works_offset, cap: WORKS_OFFSET_CAP },
+        CURSOR_START,
       );
     }
     const usesRows = !issn || input.include_works;
@@ -435,18 +434,16 @@ export const searchJournalsTool = tool('crossref_search_journals', {
     const journals = rawJournals.map((j) => {
       const title = normalizeNonEmptyText(j.title);
       const publisher = normalizeNonEmptyText(j.publisher);
+      const issns = registeredIssns(j);
+      const issnTypes = (j['issn-type'] ?? []).flatMap(({ value, type }) =>
+        value === null ? [] : [{ value, ...(type != null && { type }) }],
+      );
       const coverage = normalizeCoverage(j.coverage);
       const byYear = issn !== undefined ? j.breakdowns?.['dois-by-issued-year'] : undefined;
       return {
         ...(title !== undefined && { title }),
-        ...(j['ISSN-L'] != null && { issnL: j['ISSN-L'] }),
-        ...(j.ISSN?.length && { issn: j.ISSN }),
-        ...(j['issn-type']?.length && {
-          issnTypes: j['issn-type'].map((t) => ({
-            value: t.value,
-            ...(t.type != null && { type: t.type }),
-          })),
-        }),
+        ...(issns.length > 0 && { issn: issns }),
+        ...(issnTypes.length > 0 && { issnTypes }),
         ...(publisher !== undefined && { publisher }),
         ...(j.counts?.['total-dois'] !== undefined && { totalDois: j.counts['total-dois'] }),
         ...(j.counts?.['current-dois'] !== undefined && { currentDois: j.counts['current-dois'] }),
@@ -505,7 +502,7 @@ export const searchJournalsTool = tool('crossref_search_journals', {
      * Crossref can read count — an entry with no ISSN in it filters nothing — so this is the
      * service's own rule, and a record whose every entry fails it has no works list to address.
      */
-    const worksIssns = readableIssns(rawJournals[0]?.ISSN ?? []);
+    const worksIssns = readableIssns(rawJournals[0] ? registeredIssns(rawJournals[0]) : []);
     if (worksIssns.length === 0) {
       ctx.enrich(listEnrichment);
       if (clampNotice) notices.push(clampNotice);
@@ -563,13 +560,12 @@ export const searchJournalsTool = tool('crossref_search_journals', {
     for (const j of result.journals) {
       lines.push(`## ${j.title ? mdTextInHeading(j.title) : '(untitled)'}`);
       if (j.publisher) lines.push(`**Publisher:** ${mdText(j.publisher)}`);
-      if (j.issnL) lines.push(`**ISSN-L:** ${j.issnL}`);
       if (j.issn?.length) lines.push(`**ISSN:** ${j.issn.join(', ')}`);
       if (j.issnTypes?.length) {
         const typed = j.issnTypes.map((t) => (t.type ? `${t.value} (${mdText(t.type)})` : t.value));
         lines.push(`**ISSN types:** ${typed.join(', ')}`);
       }
-      if (j.totalDois !== undefined) lines.push(`**Total DOIs:** ${j.totalDois}`);
+      if (j.totalDois !== undefined) lines.push(`**DOIs with an issued date:** ${j.totalDois}`);
       if (j.currentDois !== undefined) lines.push(`**Current DOIs:** ${j.currentDois}`);
       if (j.backfileDois !== undefined) lines.push(`**Backfile DOIs:** ${j.backfileDois}`);
       if (j.doisByYear?.length) {
@@ -585,3 +581,8 @@ export const searchJournalsTool = tool('crossref_search_journals', {
     return [{ type: 'text', text: lines.join('\n') }];
   },
 });
+
+/** The ISSNs a journal record lists, less the `null` entries. */
+function registeredIssns(journal: RawCrossrefJournal): string[] {
+  return (journal.ISSN ?? []).filter((issn) => issn !== null);
+}

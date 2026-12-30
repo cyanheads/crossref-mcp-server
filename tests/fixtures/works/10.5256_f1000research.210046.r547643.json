@@ -1,0 +1,84 @@
+{
+  "status": "ok",
+  "message-type": "work",
+  "message-version": "1.0.0",
+  "message": {
+    "institution": [{ "name": "Ministry of National Education", "place": ["Ankara"] }],
+    "indexed": {
+      "date-parts": [[2026, 12, 29]],
+      "date-time": "2026-12-29T05:00:52Z",
+      "timestamp": 1798520452269,
+      "version": "4.11.3"
+    },
+    "reference-count": 0,
+    "publisher": "F1000 Research Ltd",
+    "license": [
+      {
+        "start": {
+          "date-parts": [[2026, 12, 29]],
+          "date-time": "2026-12-29T00:00:00Z",
+          "timestamp": 1798502400000
+        },
+        "content-version": "tdm",
+        "delay-in-days": 0,
+        "URL": "https:\/\/creativecommons.org\/licenses\/by\/4.0\/"
+      }
+    ],
+    "content-domain": { "domain": [] },
+    "short-container-title": [],
+    "published-print": { "date-parts": [[2026, 12, 29]] },
+    "DOI": "10.5256\/f1000research.210046.r547643",
+    "type": "peer-review",
+    "created": {
+      "date-parts": [[2026, 12, 29]],
+      "date-time": "2026-12-29T04:56:08Z",
+      "timestamp": 1798520168000
+    },
+    "source": "Crossref",
+    "is-referenced-by-count": 0,
+    "title": [
+      "Peer Review Report For: Using Games to Support Curriculum-Aligned Mathematics Teaching in Ugandan Secondary Schools [version 1; peer review: 2 approved with reservations]"
+    ],
+    "prefix": "10.5256",
+    "member": "2560",
+    "container-title": [],
+    "review": {
+      "type": "referee-report",
+      "stage": "post-publication",
+      "competing-interest-statement": "No competing interests were declared"
+    },
+    "original-title": [],
+    "contributor": [
+      {
+        "given": "\u0130pek",
+        "family": "Saralar",
+        "sequence": "first",
+        "affiliation": [],
+        "role": [{ "vocabulary": "crossref", "role": "reviewer" }]
+      }
+    ],
+    "deposited": {
+      "date-parts": [[2026, 12, 29]],
+      "date-time": "2026-12-29T04:56:09Z",
+      "timestamp": 1798520169000
+    },
+    "score": 1,
+    "resource": {
+      "primary": {
+        "URL": "https:\/\/f1000research.com\/articles\/15-1536\/v1#referee-response-547643"
+      }
+    },
+    "subtitle": [],
+    "short-title": [],
+    "issued": { "date-parts": [[2026, 12, 29]] },
+    "references-count": 0,
+    "URL": "https:\/\/doi.org\/10.5256\/f1000research.210046.r547643",
+    "relation": {
+      "is-review-of": [
+        { "id-type": "doi", "id": "10.12688\/f1000research.190303.1", "asserted-by": "subject" }
+      ]
+    },
+    "subject": [],
+    "published": { "date-parts": [[2026, 12, 29]] }
+  }
+}

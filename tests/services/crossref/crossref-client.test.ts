@@ -73,6 +73,7 @@ describe('a deadline several requests share', () => {
       timeoutMs: 70_000,
       clampLimits: true,
       normalizeInputs: true,
+      retractionReasons: false,
     });
     expect(new CrossrefClient().openCall()).toEqual({ endsAt: 1_070_000, limitMs: 70_000 });
   });
@@ -126,7 +127,7 @@ describe('a deadline several requests share', () => {
     const call = track(client.request(PATH, createMockContext(), { deadline }));
     await vi.advanceTimersByTimeAsync(6_000);
 
-    expect(call.error).toMatchObject({ data: { reason: 'rate_limited', retryAfter: '2' } });
+    expect(call.error).toMatchObject({ data: { reason: 'rate_limited', retryAfter: 2 } });
     expect(sent).toBe(2);
   });
 

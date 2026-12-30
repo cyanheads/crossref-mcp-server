@@ -6,7 +6,7 @@
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getMemberTool } from '@/mcp-server/tools/definitions/get-member.tool.js';
-import { blockText } from '../helpers/content.js';
+import { blockText, renderedText } from '../helpers/content.js';
 
 // Mock the service module so tests never hit the network
 vi.mock('@/services/crossref/crossref-service.js', async (importOriginal) => {
@@ -320,7 +320,7 @@ describe('getMemberTool', () => {
         '## Springer Science and Business Media LLC',
         '**Member ID:** 297',
         '**Location:** Dordrecht, GX, Netherlands',
-        '**DOIs:** 18727584 total · 2401320 current · 16326264 backfile',
+        '**DOIs with an issued date:** 18727584 total · 2401320 current · 16326264 backfile',
         '**Deposits metadata:** Yes',
         '**Deposits articles:** Yes',
         '**Prefixes:** 10.1007, 10.1038, 10.1186',
@@ -339,6 +339,139 @@ describe('getMemberTool', () => {
         '- ror-ids: n/a / 0.00001384254375974146',
       ].join('\n'),
     );
+  });
+
+  /**
+   * PLOS as Crossref returned it on 2026-12-29, cut to two categories: 4.67 million components, none
+   * with an issued date, so only the `all` window has them. Each window carries a timestamp among
+   * its categories.
+   */
+  describe('coverage of one work type', () => {
+    const CHECKED = { 'last-status-check-time': 1798586201560 };
+    const PLOS = makeRawMember({
+      id: 340,
+      'primary-name': 'Public Library of Science (PLoS)',
+      coverage: { 'abstracts-current': 0.9214475590373986, 'abstracts-backfile': 0.17 },
+      'coverage-type': {
+        all: {
+          component: { ...CHECKED, descriptions: 0.00003679778015251824, abstracts: 0 },
+          'journal-article': { ...CHECKED, abstracts: 0.3025068384468733, descriptions: 0 },
+        },
+        current: { 'journal-article': { ...CHECKED, abstracts: 0.9214475590373986 } },
+        backfile: { 'journal-article': { ...CHECKED, abstracts: 0.17, descriptions: 0 } },
+      },
+    });
+    type Structured = { coverage?: unknown; typeCoverage?: unknown; notice?: string };
+    const call = async (raw: unknown, input: Record<string, unknown>) => {
+      mockGetMember.mockResolvedValue(raw);
+      const result = await runToolContract(getMemberTool, { member_id: 340, ...input } as never);
+      expect(result.isError).toBeFalsy();
+      return {
+        structured: result.structuredContent as Structured,
+        text: result.content.map(blockText).join('\n'),
+      };
+    };
+
+    it.each(['journal-article', 'Journal Article', ' journal_article ', 'JOURNAL-ARTICLE'])(
+      'returns every window of %j beside the overall coverage',
+      async (work_type) => {
+        const { structured, text } = await call(PLOS, { work_type });
+
+        expect(structured.typeCoverage).toEqual({
+          type: 'journal-article',
+          coverage: [
+            {
+              category: 'abstracts',
+              all: 0.3025068384468733,
+              current: 0.9214475590373986,
+              backfile: 0.17,
+            },
+            { category: 'descriptions', all: 0, backfile: 0 },
+          ],
+        });
+        expect(structured.coverage).toEqual([
+          { category: 'abstracts', current: 0.9214475590373986, backfile: 0.17 },
+        ]);
+        expect(structured).not.toHaveProperty('notice');
+        expect(text).toContain(
+          [
+            '**Metadata coverage (0–1 fractions, current / backfile):**',
+            '- abstracts: 0.9214475590373986 / 0.17',
+            '',
+            '**Metadata coverage of journal-article (0–1 fractions, all / current / backfile):**',
+            '- abstracts: 0.3025068384468733 / 0.9214475590373986 / 0.17',
+            '- descriptions: 0 / n/a / 0',
+          ].join('\n'),
+        );
+      },
+    );
+
+    it('returns the one window an undated type has', async () => {
+      const { structured, text } = await call(PLOS, { work_type: 'component' });
+
+      expect(structured.typeCoverage).toEqual({
+        type: 'component',
+        coverage: [
+          { category: 'abstracts', all: 0 },
+          { category: 'descriptions', all: 0.00003679778015251824 },
+        ],
+      });
+      expect(text).toContain('- descriptions: 0.00003679778015251824 / n/a / n/a');
+    });
+
+    it.each(['book-chapter', 'preprint', 'constructor', '__proto__'])(
+      'names the types a member has when %s is not one',
+      async (work_type) => {
+        const { structured, text } = await call(PLOS, { work_type });
+
+        const notice = `Crossref reports no coverage of "${work_type}" for this member. The work types it reports: component, journal-article.`;
+        expect(structured).not.toHaveProperty('typeCoverage');
+        expect(structured.notice).toBe(notice);
+        expect(renderedText(text)).toContain(notice);
+        expect(text).toContain('**Member ID:** 340');
+      },
+    );
+
+    /** A journal's own record deposits no abstracts or references, so its shares read as a journal's. */
+    it.each([
+      ['journal', 'journal-article'],
+      ['Proceedings', 'proceedings-article'],
+    ])('says %j leaves out the articles', async (work_type, articles) => {
+      const type = work_type.toLowerCase();
+      const raw = makeRawMember({ 'coverage-type': { all: { [type]: { abstracts: 0 } } } });
+      const { structured, text } = await call(raw, { work_type });
+
+      expect(structured.typeCoverage).toMatchObject({ type });
+      expect(structured.notice).toContain(`"${articles}"`);
+      expect(renderedText(text)).toContain(structured.notice);
+    });
+
+    it('says so when a member has no coverage of any type', async () => {
+      const { structured } = await call(makeRawMember(), { work_type: 'journal-article' });
+
+      expect(structured).not.toHaveProperty('typeCoverage');
+      expect(structured.notice).toBe('Crossref reports no coverage by work type for this member.');
+    });
+
+    it.each([{}, { work_type: '' }, { work_type: '  ' }])(
+      'returns the record alone for %j',
+      async (input) => {
+        const { structured, text } = await call(PLOS, input);
+
+        expect(structured).not.toHaveProperty('typeCoverage');
+        expect(structured).not.toHaveProperty('notice');
+        expect(text).not.toContain('all / current');
+      },
+    );
+  });
+
+  /** Crossref's `total-dois` counts only works with an issued date; `counts-type` counts them all. */
+  it('says which works each count covers', () => {
+    const { counts, worksByType, coverage } = getMemberTool.output.shape;
+    expect(counts.unwrap().shape.totalDois.description).toContain('with an issued date');
+    expect(worksByType.description).toContain('every record');
+    expect(coverage.description).toContain('with an issued date');
+    expect(getMemberTool.description).toContain('with an issued date');
   });
 
   it('security: output does not leak CROSSREF_MAILTO env value', async () => {

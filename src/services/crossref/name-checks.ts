@@ -1,9 +1,10 @@
 /**
  * @fileoverview What a name search reads beside the page that answered it: further down the same
  * list for a record bearing the exact name, then the lists of the other spellings of the name's
- * apostrophe, since one query finds the records of one spelling. Neither changes the page or which
- * query answers it, so every page of a list is cut from the same one. Both are side requests: one
- * Crossref does not answer leaves what is in hand, and is reported as unanswered.
+ * apostrophe, and of an "and" that can be registered as `&`, since one query finds the records of
+ * one spelling. Neither changes the page or which query answers it, so every page of a list is cut
+ * from the same one. Both are side requests: one Crossref does not answer leaves what is in hand,
+ * and is reported as unanswered.
  * @module services/crossref/name-checks
  */
 
@@ -13,6 +14,7 @@ import {
   nameKey,
   otherApostrophes,
   RESPELLING_LIMIT,
+  withoutAnd,
 } from './name-query.js';
 import type { NameEntry } from './name-records.js';
 
@@ -30,7 +32,9 @@ type ListedName = NameEntry & {
 };
 
 /** A record bearing the query as its name, or as the alternate name given. */
-export type ExactMatch = Pick<ListedName, 'position' | 'name' | 'id'> & { alternateName?: string };
+export type ExactMatch = Pick<ListedName, 'position' | 'name' | 'id' | 'totalDois'> & {
+  alternateName?: string;
+};
 
 /** What the exact-match read settled. */
 type ExactMatches =
@@ -94,8 +98,12 @@ export async function checkNames(
   const key = nameKey(page.typed);
   if (key === '') return {};
   const { exact, ...answer } = await findExactName(page, key, read);
-  const others = otherApostrophes(page.typed, page.matched, spelling).filter(
-    (other) => !page.empty.some((query) => asksTheSame(query, other.query)),
+  const isOpen = page.offset === 0 && !answer.hasExact;
+  const others = [
+    ...(isOpen ? [{ query: withoutAnd(page.matched, spelling), common: true }] : []),
+    ...otherApostrophes(page.typed, page.matched, spelling),
+  ].filter(
+    (other) => ![page.matched, ...page.empty].some((query) => asksTheSame(query, other.query)),
   );
   /**
    * Whose spellings are read. A lone match about to stand for the name is checked against all of
@@ -104,7 +112,6 @@ export async function checkNames(
    * the exact name leaves nothing to check for.
    */
   const isLone = page.mustIdentify && page.totalResults === 1;
-  const isOpen = page.offset === 0 && !answer.hasExact;
   const spellings = await readSpellings(
     others.map(({ query, common }) => ({ query, wanted: isOpen && (isLone || common) })),
     { key, held: answer.entries, limit: RESPELLING_LIMIT - page.empty.length },
@@ -194,9 +201,10 @@ const bears = (name: string | undefined, key: string) =>
   name !== undefined && nameKey(name) === key;
 
 function exactMatches(records: readonly ListedName[], key: string): ExactMatch[] {
-  return records.flatMap(({ position, name, id, alternateNames }): ExactMatch[] => {
-    if (bears(name, key)) return [{ position, name, id }];
+  return records.flatMap(({ position, name, id, totalDois, alternateNames }): ExactMatch[] => {
+    const match = { position, name, id, ...(totalDois !== undefined && { totalDois }) };
+    if (bears(name, key)) return [match];
     const alternateName = alternateNames.find((alternate) => bears(alternate, key));
-    return alternateName === undefined ? [] : [{ position, name, id, alternateName }];
+    return alternateName === undefined ? [] : [{ ...match, alternateName }];
   });
 }

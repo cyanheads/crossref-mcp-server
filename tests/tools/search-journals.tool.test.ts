@@ -36,7 +36,6 @@ beforeEach(() => {
 
 const RAW_JOURNAL = {
   title: 'Nature',
-  'ISSN-L': '0028-0836',
   ISSN: ['0028-0836', '1476-4687'],
   publisher: 'Springer Nature',
   counts: { 'total-dois': 90000 },
@@ -67,7 +66,7 @@ describe('searchJournalsTool', () => {
 
     expect(result.journals).toHaveLength(1);
     expect(result.journals[0]?.title).toBe('Nature');
-    expect(result.journals[0]?.issnL).toBe('0028-0836');
+    expect(result.journals[0]?.issn).toEqual(['0028-0836', '1476-4687']);
     expect(result.journals[0]?.publisher).toBe('Springer Nature');
     expect(result.journals[0]?.totalDois).toBe(90000);
     expect(result.recentWorks).toBeUndefined();
@@ -79,7 +78,6 @@ describe('searchJournalsTool', () => {
     mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL]));
     mockGetJournalWorks.mockResolvedValue({
       totalResults: 5000,
-      itemsPerPage: 10,
       items: [
         { DOI: '10.1038/s41586-024-0001-1', type: 'journal-article', title: ['New finding'] },
       ],
@@ -118,7 +116,7 @@ describe('searchJournalsTool', () => {
       expect.anything(),
       CALL_SCOPE,
     );
-    expect(result.journals[0]?.issnL).toBe('0028-0836');
+    expect(result.journals[0]?.issn).toEqual(['0028-0836', '1476-4687']);
   });
 
   it('throws issn_not_found when upstream returns McpError(NotFound)', async () => {
@@ -143,7 +141,7 @@ describe('searchJournalsTool', () => {
 
   it('throws ambiguous_journal when include_works=true and multiple journals match without issn', async () => {
     const ctx = createMockContext({ errors: searchJournalsTool.errors });
-    const secondJournal = { ...RAW_JOURNAL, title: 'Nature Communications', 'ISSN-L': '2041-1723' };
+    const secondJournal = { ...RAW_JOURNAL, title: 'Nature Communications', ISSN: ['2041-1723'] };
     mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL, secondJournal]));
 
     const input = searchJournalsTool.input.parse({ query: 'Nature', include_works: true });
@@ -154,11 +152,10 @@ describe('searchJournalsTool', () => {
 
   it('does not throw ambiguous_journal when issn is provided with include_works=true', async () => {
     const ctx = createMockContext({ errors: searchJournalsTool.errors });
-    const secondJournal = { ...RAW_JOURNAL, title: 'Nature Communications', 'ISSN-L': '2041-1723' };
+    const secondJournal = { ...RAW_JOURNAL, title: 'Nature Communications', ISSN: ['2041-1723'] };
     mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL, secondJournal]));
     mockGetJournalWorks.mockResolvedValue({
       totalResults: 100,
-      itemsPerPage: 10,
       items: [],
     });
 
@@ -173,7 +170,7 @@ describe('searchJournalsTool', () => {
   it('handles sparse journal record — no counts', async () => {
     const ctx = createMockContext({ errors: searchJournalsTool.errors });
     mockSearchJournals.mockResolvedValue(
-      journalList([{ title: 'Sparse Journal', 'ISSN-L': '1234-5678' }]),
+      journalList([{ title: 'Sparse Journal', ISSN: ['1234-5678'] }]),
     );
 
     const input = searchJournalsTool.input.parse({ query: 'Sparse' });
@@ -183,40 +180,9 @@ describe('searchJournalsTool', () => {
     expect(result.journals[0]?.totalDois).toBeUndefined();
   });
 
-  /**
-   * Current Crossref journal records omit the `ISSN-L` key, but the raw type admits an explicit
-   * `null`, and an `!== undefined` projection guard would put that null into a string-typed field.
-   */
-  it('omits issnL when the record carries a null ISSN-L', async () => {
-    const ctx = createMockContext({ errors: searchJournalsTool.errors });
-    mockSearchJournals.mockResolvedValue(
-      journalList([
-        {
-          title: 'NatureJobs',
-          'ISSN-L': null,
-          ISSN: [],
-          publisher: 'Springer Science and Business Media LLC',
-          counts: { 'total-dois': 0 },
-        },
-      ]),
-    );
-
-    const input = searchJournalsTool.input.parse({ query: 'NatureJobs' });
-    const result = await searchJournalsTool.handler(input, ctx);
-
-    expect(result.journals[0]).not.toHaveProperty('issnL');
-    expect(
-      searchJournalsTool.output.extend(searchJournalsTool.enrichment!).parse({
-        ...result,
-        ...getEnrichment(ctx),
-      }).journals[0]?.issnL,
-    ).toBeUndefined();
-  });
-
   describe('include_works on a journal with no registered ISSN', () => {
     const ISSN_LESS = {
       title: 'NatureJobs',
-      'ISSN-L': null,
       ISSN: [],
       publisher: 'Springer Science and Business Media LLC',
       counts: { 'total-dois': 0 },
@@ -289,7 +255,7 @@ describe('searchJournalsTool', () => {
       mockSearchJournals.mockResolvedValue(
         journalList([{ ...ISSN_LESS, ISSN: ['0028-083', '1476-4687'] }], 1),
       );
-      mockGetJournalWorks.mockResolvedValue({ totalResults: 1, itemsPerPage: 10, items: [] });
+      mockGetJournalWorks.mockResolvedValue({ totalResults: 1, items: [] });
 
       const result = await runToolContract(searchJournalsTool, {
         query: 'NatureJobs',
@@ -327,7 +293,6 @@ describe('searchJournalsTool', () => {
       mockSearchJournals.mockResolvedValue(journalList([BMJ]));
       mockGetJournalWorks.mockResolvedValue({
         totalResults: 456306,
-        itemsPerPage: 1,
         items: [{ DOI: '10.1136/bmj.r2201', title: ['A 2026 work'] }],
       });
 
@@ -354,7 +319,7 @@ describe('searchJournalsTool', () => {
     it('reads the works of every record ISSN on a single-match title query', async () => {
       const ctx = createMockContext({ errors: searchJournalsTool.errors });
       mockSearchJournals.mockResolvedValue(journalList([BMJ], 1));
-      mockGetJournalWorks.mockResolvedValue({ totalResults: 456306, itemsPerPage: 10, items: [] });
+      mockGetJournalWorks.mockResolvedValue({ totalResults: 456306, items: [] });
 
       const input = searchJournalsTool.input.parse({
         query: 'BMJ',
@@ -391,7 +356,6 @@ describe('searchJournalsTool', () => {
     );
     mockGetJournalWorks.mockResolvedValue({
       totalResults: 1,
-      itemsPerPage: 10,
       items: [
         { DOI: '10.1002/ece3.1', type: 'journal-article', title: ['<i>In vivo</i>\n  biosensing'] },
       ],
@@ -476,7 +440,6 @@ describe('searchJournalsTool', () => {
       journals: [
         {
           title: 'Nature',
-          issnL: '0028-0836',
           issn: ['0028-0836', '1476-4687'],
           publisher: 'Springer Nature',
           totalDois: 90000,
@@ -493,7 +456,7 @@ describe('searchJournalsTool', () => {
 
   it('formats recentWorks section when present', () => {
     const result = {
-      journals: [{ title: 'Nature', issnL: '0028-0836' }],
+      journals: [{ title: 'Nature', issn: ['0028-0836'] }],
       recentWorks: [
         {
           doi: '10.1038/s41586-024-0001-1',
@@ -597,7 +560,6 @@ describe('searchJournalsTool', () => {
       mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL], 1));
       mockGetJournalWorks.mockResolvedValue({
         totalResults: 446507,
-        itemsPerPage: 2,
         items: [{ DOI: '10.1038/a' }, { DOI: '10.1038/b' }],
       });
 
@@ -625,7 +587,6 @@ describe('searchJournalsTool', () => {
       mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL], 1));
       mockGetJournalWorks.mockResolvedValue({
         totalResults: 446507,
-        itemsPerPage: 10,
         items: Array.from({ length: 10 }, (_, i) => ({ DOI: `10.1038/x${i}` })),
       });
 
@@ -659,7 +620,6 @@ describe('searchJournalsTool', () => {
       mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL], 1));
       mockGetJournalWorks.mockResolvedValue({
         totalResults: 2,
-        itemsPerPage: 10,
         items: [{ DOI: '10.1038/a' }, { DOI: '10.1038/b' }],
       });
 
@@ -680,7 +640,6 @@ describe('searchJournalsTool', () => {
       mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL], 1));
       mockGetJournalWorks.mockResolvedValue({
         totalResults: 446507,
-        itemsPerPage: 2,
         items: [{ DOI: '10.1038/a' }, { DOI: '10.1038/b' }],
         nextCursor: 'AoJw8P3T3fACPBhodHRwOi8vZHguZG9pLm9yZy8xMC4xMDM4L2E=',
       });
@@ -713,7 +672,6 @@ describe('searchJournalsTool', () => {
       mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL], 1));
       mockGetJournalWorks.mockResolvedValue({
         totalResults: 446507,
-        itemsPerPage: 2,
         items: [{ DOI: '10.1038/a' }, { DOI: '10.1038/b' }],
       });
 
@@ -762,7 +720,6 @@ describe('searchJournalsTool', () => {
       mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL], 1));
       mockGetJournalWorks.mockResolvedValue({
         totalResults: 446507,
-        itemsPerPage: 2,
         items: [{ DOI: '10.1038/c' }, { DOI: '10.1038/d' }],
         nextCursor: 'page-three-token',
       });
@@ -792,7 +749,6 @@ describe('searchJournalsTool', () => {
       // Crossref has handed a token back on the empty page past the end — the empty page is the signal.
       mockGetJournalWorks.mockResolvedValue({
         totalResults: 446507,
-        itemsPerPage: 2,
         items: [],
         nextCursor: 'a-token-that-yields-nothing',
       });
@@ -831,7 +787,7 @@ describe('searchJournalsTool', () => {
     it('accepts a cursor alongside the works_offset schema default', async () => {
       const ctx = createMockContext({ errors: searchJournalsTool.errors });
       mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL], 1));
-      mockGetJournalWorks.mockResolvedValue({ totalResults: 5, itemsPerPage: 10, items: [] });
+      mockGetJournalWorks.mockResolvedValue({ totalResults: 5, items: [] });
 
       // works_offset defaults to 0, so every cursor call carries one. Zero is the start of the
       // list and is never sent upstream — rejecting it would make the cursor input unusable.
@@ -848,7 +804,6 @@ describe('searchJournalsTool', () => {
       mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL], 1));
       mockGetJournalWorks.mockResolvedValue({
         totalResults: 446507,
-        itemsPerPage: 1,
         items: [{ DOI: '10.1038/a' }],
         nextCursor: 'wire-token',
       });
@@ -981,11 +936,11 @@ describe('searchJournalsTool', () => {
   });
 
   describe('ambiguity recovery', () => {
-    const THIRD_JOURNAL = { title: 'Nature Methods', 'ISSN-L': '1548-7091' };
+    const THIRD_JOURNAL = { title: 'Nature Methods', ISSN: ['1548-7091'] };
 
     it('names each listed journal and its ISSN in the error message', async () => {
       const ctx = createMockContext({ errors: searchJournalsTool.errors });
-      const second = { ...RAW_JOURNAL, title: 'Nature Communications', 'ISSN-L': '2041-1723' };
+      const second = { ...RAW_JOURNAL, title: 'Nature Communications', ISSN: ['2041-1723'] };
       mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL, second, THIRD_JOURNAL], 3));
 
       const input = searchJournalsTool.input.parse({ query: 'Nature', include_works: true });
@@ -1004,7 +959,7 @@ describe('searchJournalsTool', () => {
 
     it('reports the upstream match count, not the page length, when the page is partial', async () => {
       const ctx = createMockContext({ errors: searchJournalsTool.errors });
-      const second = { ...RAW_JOURNAL, title: 'Nature Communications', 'ISSN-L': '2041-1723' };
+      const second = { ...RAW_JOURNAL, title: 'Nature Communications', ISSN: ['2041-1723'] };
       mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL, second], 223));
 
       const input = searchJournalsTool.input.parse({
@@ -1044,7 +999,7 @@ describe('searchJournalsTool', () => {
       expect(mockGetJournalWorks).not.toHaveBeenCalled();
     });
 
-    it('falls back to the first ISSN variant when a candidate has no ISSN-L', async () => {
+    it('names the first ISSN of a candidate that lists several', async () => {
       const ctx = createMockContext({ errors: searchJournalsTool.errors });
       mockSearchJournals.mockResolvedValue(
         journalList([RAW_JOURNAL, { title: 'Naturen', ISSN: ['0028-0887', '1504-3118'] }], 2),
@@ -1066,7 +1021,7 @@ describe('searchJournalsTool', () => {
 
     it('exposes the candidate ISSNs in the error data for structured clients', async () => {
       const ctx = createMockContext({ errors: searchJournalsTool.errors });
-      const second = { ...RAW_JOURNAL, title: 'Nature Communications', 'ISSN-L': '2041-1723' };
+      const second = { ...RAW_JOURNAL, title: 'Nature Communications', ISSN: ['2041-1723'] };
       mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL, second], 2));
 
       const input = searchJournalsTool.input.parse({ query: 'Nature', include_works: true });
@@ -1097,7 +1052,7 @@ describe('searchJournalsTool', () => {
     });
 
     it('surfaces the ISSNs on both error surfaces through the full contract', async () => {
-      const second = { ...RAW_JOURNAL, title: 'Nature Communications', 'ISSN-L': '2041-1723' };
+      const second = { ...RAW_JOURNAL, title: 'Nature Communications', ISSN: ['2041-1723'] };
       mockSearchJournals.mockResolvedValue(journalList([RAW_JOURNAL, second], 2));
 
       const result = await runToolContract(searchJournalsTool, {
@@ -1907,7 +1862,7 @@ function titled(count: number) {
 }
 
 describe('searchJournalsTool coverage, ISSN types, and DOI counts', () => {
-  /** Shape of the live /journals/1476-4687 record: no ISSN-L key, breakdown ordered by count. */
+  /** Shape of the live /journals/1476-4687 record, its breakdown ordered by count. */
   const NATURE = {
     title: 'Nature',
     ISSN: ['0028-0836', '1476-4687'],
@@ -1967,7 +1922,6 @@ describe('searchJournalsTool coverage, ISSN types, and DOI counts', () => {
       { year: 2025, count: 4550 },
       { year: 2026, count: 3661 },
     ]);
-    expect(journal).not.toHaveProperty('issnL');
 
     const text = textOf(result);
     expect(text).toContain('**ISSN types:** 0028-0836 (print), 1476-4687 (electronic)');
@@ -1982,7 +1936,6 @@ describe('searchJournalsTool coverage, ISSN types, and DOI counts', () => {
       ].join('\n'),
     );
     expect(text).toContain('**DOIs by issued year:** 1869: 12, 1950: 900, 2025: 4550, 2026: 3661');
-    expect(text).not.toContain('ISSN-L');
   });
 
   it('keeps the DOIs-by-year line out of the coverage list when CommonMark parses content[]', async () => {
@@ -2106,10 +2059,47 @@ describe('searchJournalsTool coverage, ISSN types, and DOI counts', () => {
     );
   });
 
-  it('stops advertising ISSN-L as returned', () => {
-    expect(searchJournalsTool.description).not.toContain('ISSN-L');
-    const issnL = searchJournalsTool.output.shape.journals.element.shape.issnL;
-    expect(issnL.description).toContain('Crossref journal records do not carry');
-    expect(issnL.description).not.toContain('explicit null');
+  /** The live record: Crossref lists a `null` ISSN as the print one. */
+  const NULL_ISSN = {
+    title: 'Australian Journal of Soil Research',
+    ISSN: [null, '0004-9573', '1446-568X'],
+    'issn-type': [
+      { type: 'print', value: null },
+      { type: 'electronic', value: '0004-9573' },
+      { type: null, value: '1446-568X' },
+    ],
+  };
+
+  it('leaves out an ISSN Crossref records as null', async () => {
+    mockSearchJournals.mockResolvedValue(journalList([NULL_ISSN]));
+    mockGetJournalWorks.mockResolvedValue({ totalResults: 0, items: [] });
+
+    const result = await runToolContract(searchJournalsTool, {
+      query: 'Australian Journal of Soil Research',
+      include_works: true,
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(journalOf(result)).toEqual({
+      title: 'Australian Journal of Soil Research',
+      issn: ['0004-9573', '1446-568X'],
+      issnTypes: [{ value: '0004-9573', type: 'electronic' }, { value: '1446-568X' }],
+    });
+    expect(textOf(result)).toContain('**ISSN:** 0004-9573, 1446-568X');
+    expect(textOf(result)).toContain('**ISSN types:** 0004-9573 (electronic), 1446-568X');
+    expect(mockGetJournalWorks.mock.calls[0]?.[0]).toEqual(['0004-9573', '1446-568X']);
+  });
+
+  it('reads a journal whose every ISSN is null as one with none', async () => {
+    mockSearchJournals.mockResolvedValue(
+      journalList([{ title: 'T', ISSN: [null], 'issn-type': [{ type: null, value: null }] }]),
+    );
+
+    const result = await runToolContract(searchJournalsTool, { query: 'T', include_works: true });
+
+    expect(result.isError).toBeFalsy();
+    expect(journalOf(result)).toEqual({ title: 'T' });
+    expect(textOf(result)).toContain('no well-formed ISSN registered');
+    expect(mockGetJournalWorks).not.toHaveBeenCalled();
   });
 });

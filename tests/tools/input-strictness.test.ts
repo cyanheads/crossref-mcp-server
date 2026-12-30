@@ -248,6 +248,7 @@ describe('crossref_search_works accepts Crossref parameter names', () => {
     ['query.bibliographic', 'queryBibliographic'],
     ['query.title', 'queryTitle'],
     ['query.author', 'queryAuthor'],
+    ['query.contributor', 'queryContributor'],
     ['query.container-title', 'queryContainerTitle'],
   ])('reaches the handler as %s → %s, and is sent upstream under that name', async (alias) => {
     const result = await runToolContract(searchWorksTool, {
@@ -282,7 +283,7 @@ describe('crossref_search_works accepts Crossref parameter names', () => {
   it('reports an invalid select entry at its fields position', async () => {
     const result = await runToolContract(searchWorksTool, {
       query: 'q',
-      select: ['DOI', 'doi'],
+      select: ['DOI', 'reference'],
     } as never);
 
     const { structured, text } = refusal(result);
@@ -315,7 +316,7 @@ describe('crossref_search_works accepts Crossref parameter names', () => {
       return sent().get('facet');
     }
 
-    it('advertises the 21 facet names as its keys, and no ceiling on a count', () => {
+    it('advertises the 21 facet names and the 2 aliases as its keys, and no ceiling on a count', () => {
       const facets = advertisedInputSchema(searchWorksTool).properties?.facets as {
         type?: string;
         propertyNames?: { enum?: string[] };
@@ -323,9 +324,9 @@ describe('crossref_search_works accepts Crossref parameter names', () => {
       };
 
       expect(facets.type).toBe('object');
-      expect(facets.propertyNames?.enum).toHaveLength(21);
+      expect(facets.propertyNames?.enum).toHaveLength(23);
       expect(facets.propertyNames?.enum).toEqual(
-        expect.arrayContaining(['published', 'publisher-name', 'journal-issue', 'funder-doi']),
+        expect.arrayContaining(['published', 'publisher-name', 'funder-doi', 'type', 'publisher']),
       );
       const count = facets.additionalProperties?.anyOf?.find((branch) => branch.type === 'integer');
       // A count above 1000 is clamped with a notice, so the only bound is an integer's own.
@@ -378,6 +379,7 @@ describe('crossref_search_works accepts Crossref parameter names', () => {
       ['a fraction spelled as a string', { published: '1.5' }, 'facets.published'],
       ['a count with a leading zero', { published: '010' }, 'facets.published'],
       ['a word', { published: 'all' }, 'facets.published'],
+      ['a filter value under type', { type: 'journal-article' }, 'facets.type:'],
       ['a fraction inside a JSON string', '{"published":"2.5"}', 'facets'],
     ])('refuses %s before any request, naming it', async (_label, facets, named) => {
       const result = await runToolContract(searchWorksTool, { query: 'q', facets } as never);
@@ -385,6 +387,82 @@ describe('crossref_search_works accepts Crossref parameter names', () => {
       const { structured, text } = refusal(result);
       expect(structured).toContain(named);
       expect(text).toContain(named);
+    });
+
+    it.each([
+      ['type', { type: '*' }, 'type-name:*', ['type-name']],
+      ['publisher', { publisher: 10 }, 'publisher-name:10', ['publisher-name']],
+      ['type inside a JSON string', '{"type":"10"}', 'type-name:10', ['type-name']],
+      [
+        'both beside a listed name, in the order sent',
+        { publisher: 5, published: '*', type: '*' },
+        'publisher-name:5,published:*,type-name:*',
+        ['publisher-name', 'published', 'type-name'],
+      ],
+    ])('reads %s as the facet it names', async (_label, facets, facet, names) => {
+      http.reset();
+      http.route({
+        match: WORKS,
+        respond: () =>
+          Response.json({
+            status: 'ok',
+            message: {
+              'total-results': 3,
+              items: [],
+              facets: Object.fromEntries(
+                names.map((name) => [name, { 'value-count': 1, values: { [`a ${name}`]: 3 } }]),
+              ),
+            },
+          }),
+      });
+      const result = await runToolContract(searchWorksTool, {
+        query: 'q',
+        rows: 0,
+        facets,
+      } as never);
+
+      expect(result.isError).toBeFalsy();
+      expect(facetSent()).toBe(facet);
+      expect(result.structuredContent).toMatchObject({
+        facets: names.map((name) => ({ name, values: [{ value: `a ${name}`, count: 3 }] })),
+      });
+      for (const name of names) expect(textOf(result)).toContain(`**Facet:** ${name} — 1 value`);
+    });
+
+    it.each([
+      ['type', 'type-name'],
+      ['publisher', 'publisher-name'],
+    ])('refuses %s beside %s, naming both', async (alias, name) => {
+      const result = await runToolContract(searchWorksTool, {
+        query: 'q',
+        facets: { [alias]: '*', [name]: 10 },
+      } as never);
+
+      const { structured, text } = refusal(result);
+      const hint = `${alias} is read as ${name}; send one of them, not both.`;
+      expect(structured).toContain(hint);
+      expect(text).toContain(hint);
+    });
+
+    it.each([
+      ['a string', 'published', 'Send facets as a record, not a string.'],
+      ['a list of names', ['type'], 'Send facets as a record, not an array.'],
+    ])('refuses %s, saying what to send', async (_label, facets, hint) => {
+      const result = await runToolContract(searchWorksTool, { query: 'q', facets } as never);
+
+      const { structured, text } = refusal(result);
+      expect(structured).toContain(hint);
+      expect(text).toContain(hint);
+    });
+
+    it('lists every facet name in its description', () => {
+      const facets = advertisedInputSchema(searchWorksTool).properties?.facets as {
+        description?: string;
+        propertyNames?: { enum?: string[] };
+      };
+      for (const name of facets.propertyNames?.enum ?? []) {
+        expect(facets.description).toMatch(new RegExp(`(?<![\\w-])${name}(?![\\w-])`));
+      }
     });
 
     it('never sends a __proto__ key, which reaches the handler as no facet at all', async () => {
@@ -405,6 +483,8 @@ describe('crossref_search_works accepts Crossref parameter names', () => {
       'query.bibliographic',
       'query.title',
       'query.author',
+      'query.contributor',
+      'query.affiliation',
       'query.container-title',
       'limit',
     ]);

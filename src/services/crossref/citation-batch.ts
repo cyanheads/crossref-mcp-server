@@ -7,6 +7,7 @@
 
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { McpError, requestCancelled } from '@cyanheads/mcp-ts-core/errors';
+import { dropBlankEditor, holdsBlankLabel } from './blank-editor.js';
 import {
   readBoundedText,
   SERVER_ERROR_BODY_LIMIT_BYTES,
@@ -17,7 +18,7 @@ import {
   normalizeCitationMarkup,
   numberCitations,
 } from './citation-text.js';
-import { readCitedWorks } from './cited-works.js';
+import { type CitedWork, readCitedWorks } from './cited-works.js';
 import {
   type CrossrefClient,
   type Deadline,
@@ -25,6 +26,7 @@ import {
   type SharedDeadline,
 } from './crossref-client.js';
 import type { DoiReading } from './doi.js';
+import { normalizeMarkupText } from './markup-text.js';
 import type { CrossrefUpdate } from './types.js';
 import {
   REQUEST_TIMEOUT,
@@ -157,6 +159,8 @@ type SettledCitation =
  * 4. Number the citations of a numbered style (`numberCitations`), every one of which comes as
  *    number 1, formatted in a request of its own. The titles tell such a label from a title that
  *    opens with a 1.
+ * 5. Take out the editor's label Crossref prints for a work with no editor (`dropBlankEditor`). A
+ *    work that could not be read keeps its citation as it came.
  *
  * Every request runs under one 45 s batch deadline (`CROSSREF_TIMEOUT_MS` when longer), so a
  * 25-DOI batch settles inside the 60 s MCP client default. The read of the works is a side request
@@ -197,6 +201,12 @@ export async function formatCitations(
     cited.map((item) => normalizeCitationMarkup(item.citation, options.format)),
     cited.map((item) => works?.get(item.recordDoi.toLowerCase())?.titles),
   );
+  const finished = citations.map((citation, index) => {
+    const work = works?.get(cited[index]?.recordDoi.toLowerCase() ?? '');
+    return options.format === 'text' && work !== undefined && lacksEditor(work)
+      ? dropBlankEditor(citation)
+      : citation;
+  });
 
   return {
     results: settled.map((item) => {
@@ -206,8 +216,8 @@ export async function formatCitations(
       return {
         doi,
         status: 'ok',
-        // `citations` holds one entry per item of `cited`, in the same order.
-        citation: citations[cited.indexOf(item)] as string,
+        // `finished` holds one entry per item of `cited`, in the same order.
+        citation: finished[cited.indexOf(item)] as string,
         ...(retriedFrom !== undefined && { retriedFrom }),
         ...(updates !== undefined && { updates }),
       };
@@ -216,6 +226,17 @@ export async function formatCitations(
     repeats,
     updateCheckFailed: cited.length > 0 && works === undefined,
   };
+}
+
+/**
+ * Whether every editor's label in a work's citation is one Crossref printed for a missing name: the
+ * work has no editor, and no title of its own or its container holds what looks like such a label.
+ */
+function lacksEditor({ containerTitles, hasEditor, titles }: CitedWork): boolean {
+  return (
+    !hasEditor &&
+    ![...titles, ...containerTitles].some((title) => holdsBlankLabel(normalizeMarkupText(title)))
+  );
 }
 
 /**

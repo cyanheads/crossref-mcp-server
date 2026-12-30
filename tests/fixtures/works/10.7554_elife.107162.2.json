@@ -1,0 +1,1310 @@
+{
+  "status": "ok",
+  "message-type": "work",
+  "message-version": "1.0.0",
+  "message": {
+    "institution": [
+      {
+        "id": [
+          {
+            "id": "https://ror.org/04rjz5883",
+            "id-type": "ROR",
+            "asserted-by": "publisher"
+          }
+        ],
+        "name": "eLife"
+      }
+    ],
+    "indexed": {
+      "date-parts": [[2026, 11, 3]],
+      "date-time": "2026-11-03T12:33:39Z",
+      "timestamp": 1793709219378,
+      "version": "4.6.1"
+    },
+    "posted": {
+      "date-parts": [[2026, 10, 30]]
+    },
+    "reference-count": 74,
+    "publisher": "eLife Sciences Publications, Ltd",
+    "license": [
+      {
+        "start": {
+          "date-parts": [[2026, 10, 30]],
+          "date-time": "2026-10-30T00:00:00Z",
+          "timestamp": 1793318400000
+        },
+        "content-version": "unspecified",
+        "delay-in-days": 0,
+        "URL": "https://creativecommons.org/licenses/by/4.0/"
+      }
+    ],
+    "content-domain": {
+      "domain": [],
+      "crossmark-restriction": false
+    },
+    "short-container-title": [],
+    "abstract": "<jats:p>A human ability to adapt to the dynamics of novel environments relies on abstracting and generalizing from past experiences. Previous research has focused on how humans generalize from isolated sequential processes, yet we know little about mechanisms that enable adaptation to more complex dynamics, including those that govern much everyday experience. Here, using a novel sequence learning task based on graph factorization, coupled with simultaneous magnetoencephalography (MEG) recordings, we ask whether reuse of experiential “building blocks” enable inference and generalization. Behavioral results were consistent with participants decomposing task experience into subprocesses, abstracting their dynamical structure away from their sensory specifics and transferring these to a new task environment. Neurally, this transfer was associated with a learning-induced, condition-specific, increase in neural similarity among stimuli conditional on their structural role in abstract subprocesses that were shared across task phases. Consistent with this, a complementary dynamical role decoding analysis revealed enhanced neural decodability for stimuli sharing identical structural transition types across experiential contexts, specifically when prior experience included the relevant graph structure. Decoding strength for these role representations was positively related to behavioral success in subprocess knowledge transfer, a relationship that will require future independent replication. These findings provide neural evidence consistent with the idea that a structural scaffolding mechanism supports generalization of experience to new contexts.</jats:p>",
+    "DOI": "10.7554/elife.107162.2",
+    "type": "posted-content",
+    "created": {
+      "date-parts": [[2026, 10, 30]],
+      "date-time": "2026-10-30T14:30:15Z",
+      "timestamp": 1793370615000
+    },
+    "source": "Crossref",
+    "is-referenced-by-count": 0,
+    "title": ["A neural mechanism for compositional structure transfer in humans"],
+    "prefix": "10.7554",
+    "author": [
+      {
+        "ORCID": "https://orcid.org/0000-0001-9370-9606",
+        "authenticated-orcid": false,
+        "given": "Lennart",
+        "family": "Luettgau",
+        "sequence": "first",
+        "affiliation": [
+          {
+            "id": [
+              {
+                "id": "https://ror.org/02jx3x895",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "Max Planck UCL Centre for Computational Psychiatry and Ageing Research, University College London",
+            "place": ["United Kingdom"]
+          },
+          {
+            "id": [
+              {
+                "id": "https://ror.org/02jx3x895",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "Wellcome Centre for Human Neuroimaging, University College London",
+            "place": ["United Kingdom"]
+          }
+        ],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          },
+          {
+            "role": "corresponding-author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "Nan",
+        "family": "Chen",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "id": [
+              {
+                "id": "https://ror.org/02jx3x895",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "Max Planck UCL Centre for Computational Psychiatry and Ageing Research, University College London",
+            "place": ["United Kingdom"]
+          },
+          {
+            "id": [
+              {
+                "id": "https://ror.org/02jx3x895",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "Wellcome Centre for Human Neuroimaging, University College London",
+            "place": ["United Kingdom"]
+          }
+        ],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "Tore",
+        "family": "Erdmann",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "id": [
+              {
+                "id": "https://ror.org/02jx3x895",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "Max Planck UCL Centre for Computational Psychiatry and Ageing Research, University College London",
+            "place": ["United Kingdom"]
+          },
+          {
+            "id": [
+              {
+                "id": "https://ror.org/02jx3x895",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "Division of Psychiatry, University College London",
+            "place": ["United Kingdom"]
+          }
+        ],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "given": "Sebastijan",
+        "family": "Veselic",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "id": [
+              {
+                "id": "https://ror.org/02jx3x895",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "Wellcome Centre for Human Neuroimaging, University College London",
+            "place": ["United Kingdom"]
+          },
+          {
+            "id": [
+              {
+                "id": "https://ror.org/02jx3x895",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "Clinical and Movement Neurosciences, Department of Motor Neuroscience, University College London",
+            "place": ["United Kingdom"]
+          }
+        ],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "ORCID": "https://orcid.org/0000-0002-0119-1289",
+        "authenticated-orcid": false,
+        "given": "Zeb",
+        "family": "Kurth-Nelson",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "id": [
+              {
+                "id": "https://ror.org/02jx3x895",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "Max Planck UCL Centre for Computational Psychiatry and Ageing Research, University College London",
+            "place": ["United Kingdom"]
+          },
+          {
+            "id": [
+              {
+                "id": "https://ror.org/00971b260",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "Google DeepMind",
+            "place": ["United Kingdom"]
+          }
+        ],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "ORCID": "https://orcid.org/0000-0002-7641-2402",
+        "authenticated-orcid": false,
+        "given": "Rani",
+        "family": "Moran",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "id": [
+              {
+                "id": "https://ror.org/02jx3x895",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "Max Planck UCL Centre for Computational Psychiatry and Ageing Research, University College London",
+            "place": ["United Kingdom"]
+          },
+          {
+            "id": [
+              {
+                "id": "https://ror.org/02jx3x895",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "Wellcome Centre for Human Neuroimaging, University College London",
+            "place": ["United Kingdom"]
+          },
+          {
+            "id": [
+              {
+                "id": "https://ror.org/026zzn846",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "School of Biological and Behavioural Sciences, Queen Mary University of London",
+            "place": ["United Kingdom"]
+          }
+        ],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      },
+      {
+        "ORCID": "https://orcid.org/0000-0001-9356-761X",
+        "authenticated-orcid": false,
+        "given": "Raymond J",
+        "family": "Dolan",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "id": [
+              {
+                "id": "https://ror.org/02jx3x895",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "Max Planck UCL Centre for Computational Psychiatry and Ageing Research, University College London",
+            "place": ["United Kingdom"]
+          },
+          {
+            "id": [
+              {
+                "id": "https://ror.org/02jx3x895",
+                "id-type": "ROR",
+                "asserted-by": "publisher"
+              }
+            ],
+            "name": "Wellcome Centre for Human Neuroimaging, University College London",
+            "place": ["United Kingdom"]
+          }
+        ],
+        "role": [
+          {
+            "role": "author",
+            "vocabulary": "crossref"
+          }
+        ]
+      }
+    ],
+    "member": "4374",
+    "reference": [
+      {
+        "issue": "16",
+        "key": "c1",
+        "doi-asserted-by": "publisher",
+        "first-page": "2627",
+        "DOI": "10.1016/j.neuron.2021.06.009",
+        "type": "journal-article",
+        "article-title": "Mental compression of spatial sequences in human working memory using numerical and geometrical primitives",
+        "volume": "109",
+        "author": "Al Roumi",
+        "year": "2021",
+        "journal-title": "Neuron"
+      },
+      {
+        "issue": "47",
+        "key": "c2",
+        "doi-asserted-by": "publisher",
+        "first-page": "29302",
+        "DOI": "10.1073/pnas.1912341117",
+        "type": "journal-article",
+        "article-title": "Rapid trial-and-error learning with simulation supports flexible tool use and physical reasoning",
+        "volume": "117",
+        "author": "Allen",
+        "year": "2020",
+        "journal-title": "Proceedings of the National Academy of Sciences of the United States of America"
+      },
+      {
+        "issue": "4",
+        "key": "c3",
+        "doi-asserted-by": "publisher",
+        "first-page": "713",
+        "DOI": "10.1016/j.neuron.2020.11.024",
+        "type": "journal-article",
+        "article-title": "Entorhinal and ventromedial prefrontal cortices abstract and generalize the structure of reinforcement learning problems",
+        "volume": "109",
+        "author": "Baram",
+        "year": "2021",
+        "journal-title": "Neuron"
+      },
+      {
+        "issue": "10",
+        "key": "c4",
+        "doi-asserted-by": "publisher",
+        "first-page": "1492",
+        "DOI": "10.1038/nn.3515",
+        "type": "journal-article",
+        "article-title": "Online evaluation of novel choices by simultaneous representation of multiple memories",
+        "volume": "16",
+        "author": "Barron",
+        "year": "2013",
+        "journal-title": "Nature Neuroscience"
+      },
+      {
+        "issue": "1705",
+        "key": "c5",
+        "doi-asserted-by": "publisher",
+        "first-page": "20150355",
+        "DOI": "10.1098/rstb.2015.0355",
+        "type": "journal-article",
+        "article-title": "Repetition suppression: a means to index neural representations using BOLD?",
+        "volume": "371",
+        "author": "Barron",
+        "year": "2016",
+        "journal-title": "Philosophical Transactions of the Royal Society B: Biological Sciences"
+      },
+      {
+        "issue": "2",
+        "key": "c6",
+        "doi-asserted-by": "publisher",
+        "first-page": "490",
+        "DOI": "10.1016/j.neuron.2018.10.002",
+        "type": "journal-article",
+        "article-title": "What Is a Cognitive Map? Organizing Knowledge for Flexible Behavior",
+        "volume": "100",
+        "author": "Behrens",
+        "year": "2018",
+        "journal-title": "Neuron"
+      },
+      {
+        "issue": "4",
+        "key": "c7",
+        "doi-asserted-by": "publisher",
+        "first-page": "954",
+        "DOI": "10.1016/j.cell.2020.09.031",
+        "type": "journal-article",
+        "article-title": "The Geometry of Abstraction in the Hippocampus and Prefrontal Cortex",
+        "volume": "183",
+        "author": "Bernardi",
+        "year": "2020",
+        "journal-title": "Cell"
+      },
+      {
+        "issue": "16",
+        "key": "c8",
+        "doi-asserted-by": "publisher",
+        "first-page": "4332",
+        "DOI": "10.1523/JNEUROSCI.2700-16.2017",
+        "type": "journal-article",
+        "article-title": "Working memory load strengthens reward prediction errors",
+        "volume": "37",
+        "author": "Collins",
+        "year": "2017",
+        "journal-title": "Journal of Neuroscience"
+      },
+      {
+        "issue": "7",
+        "key": "c9",
+        "doi-asserted-by": "publisher",
+        "first-page": "1024",
+        "DOI": "10.1111/j.1460-9568.2011.07980.x",
+        "type": "journal-article",
+        "article-title": "How much of reinforcement learning is working memory, not reinforcement learning? A behavioral, computational, and neurogenetic analysis",
+        "volume": "35",
+        "author": "Collins",
+        "year": "2012",
+        "journal-title": "European Journal of Neuroscience"
+      },
+      {
+        "key": "c10",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1111/j.1467-9280.2006.01801.x",
+        "type": "journal-article",
+        "article-title": "Statistical Learning Within and Between Modalities Pitting Abstract Against Stimulus-Specific Representations",
+        "volume": "17",
+        "author": "Conway",
+        "year": "2006",
+        "journal-title": "Psychological Science"
+      },
+      {
+        "issue": "8026",
+        "key": "c11",
+        "doi-asserted-by": "publisher",
+        "first-page": "841",
+        "DOI": "10.1038/s41586-024-07799-x",
+        "type": "journal-article",
+        "article-title": "Abstract representations emerge in human hippocampal neurons during inference",
+        "volume": "632",
+        "author": "Courellis",
+        "year": "2024",
+        "journal-title": "Nature"
+      },
+      {
+        "key": "c12",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1073/pnas.2205582119",
+        "type": "journal-article",
+        "article-title": "Curriculum learning for human compositional generalization",
+        "volume": "119",
+        "author": "Dekker",
+        "year": "2022",
+        "journal-title": "PNAS"
+      },
+      {
+        "key": "c13",
+        "doi-asserted-by": "publisher",
+        "first-page": "3392",
+        "DOI": "10.1016/j.cub.2024.06.050",
+        "type": "journal-article",
+        "article-title": "Pre-frontal cortex guides dimension-reducing transformations in the occipito-ventral pathway for categorization behaviors",
+        "volume": "34",
+        "author": "Duan",
+        "year": "2024",
+        "journal-title": "Current Biology"
+      },
+      {
+        "key": "c14",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1101/2023.11.04.565609",
+        "type": "preprint",
+        "article-title": "A Cellular Basis for Mapping Behavioural Structure",
+        "volume-title": "bioRxiv",
+        "author": "El-Gaby",
+        "year": "2023"
+      },
+      {
+        "issue": "7",
+        "key": "c15",
+        "doi-asserted-by": "publisher",
+        "first-page": "1258",
+        "DOI": "10.1016/j.neuron.2022.01.005",
+        "type": "journal-article",
+        "article-title": "Orthogonal representations for robust context-dependent task performance in brains and neural networks",
+        "volume": "110",
+        "author": "Flesch",
+        "year": "2022",
+        "journal-title": "Neuron"
+      },
+      {
+        "issue": "3",
+        "key": "c16",
+        "doi-asserted-by": "publisher",
+        "first-page": "199",
+        "DOI": "10.1016/j.tins.2022.12.006",
+        "type": "journal-article",
+        "article-title": "Continual task learning in natural and artificial agents",
+        "volume": "46",
+        "author": "Flesch",
+        "year": "2023",
+        "journal-title": "Trends in Neurosciences"
+      },
+      {
+        "key": "c17",
+        "doi-asserted-by": "publisher",
+        "first-page": "1148",
+        "DOI": "10.1037/xhp0000215",
+        "type": "journal-article",
+        "article-title": "Transfer of training benefits requires rules we cannot see (or hear)",
+        "volume": "42",
+        "author": "Garner",
+        "year": "2016",
+        "journal-title": "Journal of Experimental Psychology: Human Perception and Performance"
+      },
+      {
+        "key": "c18",
+        "doi-asserted-by": "publisher",
+        "first-page": "1",
+        "DOI": "10.7554/elife.17086",
+        "type": "journal-article",
+        "article-title": "A map of abstract relational knowledge in the human hippocampal–entorhinal cortex",
+        "volume": "6",
+        "author": "Garvert",
+        "year": "2017",
+        "journal-title": "eLife"
+      },
+      {
+        "issue": "4",
+        "key": "c19",
+        "doi-asserted-by": "publisher",
+        "first-page": "615",
+        "DOI": "10.1038/s41593-023-01283-x",
+        "type": "journal-article",
+        "article-title": "Hippocampal spatio-predictive cognitive maps adaptively guide reward generalization",
+        "volume": "26",
+        "author": "Garvert",
+        "year": "2023",
+        "journal-title": "Nature Neuroscience"
+      },
+      {
+        "issue": "8",
+        "key": "c20",
+        "doi-asserted-by": "publisher",
+        "first-page": "1",
+        "DOI": "10.1126/sciadv.abc4530",
+        "type": "journal-article",
+        "article-title": "Learning hierarchical sequence representations across human cortex and hippocampus",
+        "volume": "7",
+        "author": "Henin",
+        "year": "2021",
+        "journal-title": "Science Advances"
+      },
+      {
+        "key": "c21",
+        "doi-asserted-by": "publisher",
+        "first-page": "111",
+        "DOI": "10.1038/s41562-025-02318-y",
+        "type": "journal-article",
+        "article-title": "Humans and neural networks show similar patterns of transfer and interference during continual learning",
+        "volume": "10",
+        "author": "Holton",
+        "year": "2026",
+        "journal-title": "Nature Human Behaviour"
+      },
+      {
+        "issue": "3",
+        "key": "c22",
+        "doi-asserted-by": "publisher",
+        "first-page": "404",
+        "DOI": "10.1038/nn.4238",
+        "type": "journal-article",
+        "article-title": "Computational psychiatry as a bridge from neuroscience to clinical applications",
+        "volume": "19",
+        "author": "Huys",
+        "year": "2016",
+        "journal-title": "Nature Neuroscience"
+      },
+      {
+        "issue": "1",
+        "key": "c23",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1038/s41467-023-36583-0",
+        "type": "journal-article",
+        "article-title": "Abstract representations emerge naturally in neural networks trained to perform multiple tasks",
+        "volume": "14",
+        "author": "Johnston",
+        "year": "2023",
+        "journal-title": "Nature Communications"
+      },
+      {
+        "issue": "11",
+        "key": "c24",
+        "doi-asserted-by": "publisher",
+        "first-page": "996",
+        "DOI": "10.1016/j.tics.2023.07.012",
+        "type": "journal-article",
+        "article-title": "The neural ingredients for a language of thought are available",
+        "volume": "27",
+        "author": "Kazanina",
+        "year": "2023",
+        "journal-title": "Trends in Cognitive Sciences"
+      },
+      {
+        "issue": "November",
+        "key": "c25",
+        "doi-asserted-by": "publisher",
+        "first-page": "1",
+        "DOI": "10.3389/neuro.06.004.2008",
+        "type": "journal-article",
+        "article-title": "Representational similarity analysis – connecting the branches of systems neuroscience",
+        "volume": "2",
+        "author": "Kriegeskorte",
+        "year": "2008",
+        "journal-title": "Frontiers in Systems Neuroscience"
+      },
+      {
+        "key": "c26",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.48550/arxiv.2204.01437",
+        "type": "preprint",
+        "article-title": "Disentangling Abstraction from Statistical Pattern Matching in Human and Machine Learning",
+        "volume-title": "ArXiv",
+        "author": "Kumar",
+        "year": "2022"
+      },
+      {
+        "issue": "4",
+        "key": "c27",
+        "doi-asserted-by": "publisher",
+        "first-page": "454",
+        "DOI": "10.1016/j.neuron.2022.12.028",
+        "type": "journal-article",
+        "article-title": "Replay and compositional computation",
+        "volume": "111",
+        "author": "Kurth-Nelson",
+        "year": "2023",
+        "journal-title": "Neuron"
+      },
+      {
+        "issue": "6266",
+        "key": "c28",
+        "doi-asserted-by": "publisher",
+        "first-page": "1332",
+        "DOI": "10.1126/science.aab3050",
+        "type": "journal-article",
+        "article-title": "Human-level concept learning through probabilistic program induction",
+        "volume": "350",
+        "author": "Lake",
+        "year": "2015",
+        "journal-title": "Science"
+      },
+      {
+        "issue": "2017",
+        "key": "c29",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1017/S0140525X16001837",
+        "type": "journal-article",
+        "article-title": "Building machines that learn and think like people",
+        "volume": "40",
+        "author": "Lake",
+        "year": "2017",
+        "journal-title": "Behavioral and Brain Sciences"
+      },
+      {
+        "issue": "10",
+        "key": "c30",
+        "doi-asserted-by": "publisher",
+        "first-page": "1",
+        "DOI": "10.1371/journal.pcbi.1008317",
+        "type": "journal-article",
+        "article-title": "Reward-predictive representations generalize across tasks in reinforcement learning",
+        "volume": "16",
+        "author": "Lehnert",
+        "year": "2020",
+        "journal-title": "PLoS Computational Biology"
+      },
+      {
+        "issue": "46",
+        "key": "c31",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1073/pnas.2408134121",
+        "type": "journal-article",
+        "article-title": "Decomposing dynamical subprocesses for compositional generalization",
+        "volume": "121",
+        "author": "Luettgau",
+        "year": "2024",
+        "journal-title": "Proceedings of the National Academy of Sciences"
+      },
+      {
+        "issue": "1",
+        "key": "c32",
+        "doi-asserted-by": "publisher",
+        "first-page": "93",
+        "DOI": "10.1093/cercor/bhab196",
+        "type": "journal-article",
+        "article-title": "Reinstatement of Cortical Outcome Representations during Higher-Order Learning",
+        "volume": "32",
+        "author": "Luettgau",
+        "year": "2022",
+        "journal-title": "Cerebral Cortex"
+      },
+      {
+        "key": "c33",
+        "doi-asserted-by": "publisher",
+        "first-page": "3318",
+        "DOI": "10.1038/s41467-020-17192-7",
+        "type": "journal-article",
+        "article-title": "Decisions bias future choices by modifying hippocampal associative memories",
+        "volume": "11",
+        "author": "Luettgau",
+        "year": "2020",
+        "journal-title": "Nature Communications"
+      },
+      {
+        "key": "c34",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.7554/eLife.42816",
+        "type": "journal-article",
+        "article-title": "Neural structure mapping in human probabilistic reward learning",
+        "volume": "8",
+        "author": "Luyckx",
+        "year": "2019",
+        "journal-title": "eLife"
+      },
+      {
+        "issue": "1",
+        "key": "c35",
+        "doi-asserted-by": "publisher",
+        "first-page": "1",
+        "DOI": "10.1038/s41467-020-18254-6",
+        "type": "journal-article",
+        "article-title": "Transferring structural knowledge across cognitive maps in humans and models",
+        "volume": "11",
+        "author": "Mark",
+        "year": "2020",
+        "journal-title": "Nature Communications"
+      },
+      {
+        "key": "c36",
+        "doi-asserted-by": "crossref",
+        "DOI": "10.1201/9780429029608",
+        "type": "software",
+        "volume-title": "rethinking: Statstical rethinking book package (R package version 2.00)",
+        "author": "McElreath",
+        "year": "2020a",
+        "unstructured": "McElreath R. 2020a. rethinking: Statstical rethinking book package (R package version 2.00)."
+      },
+      {
+        "key": "c37",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1080/09332480.2017.1302722",
+        "type": "book",
+        "volume-title": "Statistical Rethinking",
+        "author": "McElreath",
+        "year": "2020b"
+      },
+      {
+        "issue": "4",
+        "key": "c38",
+        "doi-asserted-by": "publisher",
+        "first-page": "529",
+        "DOI": "10.1207/s15516709cog1204_2",
+        "type": "journal-article",
+        "article-title": "Comprehending Complex Concepts",
+        "volume": "12",
+        "author": "Murphy",
+        "year": "1988",
+        "journal-title": "Cognitive Science"
+      },
+      {
+        "issue": "7865",
+        "key": "c39",
+        "doi-asserted-by": "publisher",
+        "first-page": "80",
+        "DOI": "10.1038/s41586-021-03652-7",
+        "type": "journal-article",
+        "article-title": "Geometry of abstract learned knowledge in the hippocampus",
+        "volume": "595",
+        "author": "Nieh",
+        "year": "2021",
+        "journal-title": "Nature"
+      },
+      {
+        "key": "c40",
+        "doi-asserted-by": "publisher",
+        "first-page": "e1003553",
+        "DOI": "10.1371/journal.pcbi.1003553",
+        "type": "journal-article",
+        "article-title": "A toolbox for representational similarity analysis",
+        "volume": "10",
+        "author": "Nili",
+        "year": "2014",
+        "journal-title": "PLoS Computational Biology"
+      },
+      {
+        "issue": "16",
+        "key": "c41",
+        "doi-asserted-by": "publisher",
+        "first-page": "4315",
+        "DOI": "10.1016/j.cell.2021.06.012",
+        "type": "journal-article",
+        "article-title": "Impaired neural replay of inferred relationships in schizophrenia",
+        "volume": "184",
+        "author": "Nour",
+        "year": "2021",
+        "journal-title": "Cell"
+      },
+      {
+        "key": "c42",
+        "type": "web-resource",
+        "volume-title": "Fragment Grammars: Exploring Computation and Reuse in Language",
+        "author": "O’Donnell",
+        "year": "2009",
+        "unstructured": "O’Donnell TJ, Goodman ND, Tenenbaum JB. 2009. Fragment Grammars: Exploring Computation and Reuse in Language. https://www.csail.mit.edu."
+      },
+      {
+        "key": "c43",
+        "type": "conference-paper",
+        "article-title": "Productivity and Reuse in Language",
+        "author": "O’Donnell",
+        "year": "2011",
+        "unstructured": "O’Donnell TJ, Snedeker J, Tenenbaum JB, Goodman ND. 2011. Productivity and Reuse in Language. Proceedings of Cognitive Science Conference."
+      },
+      {
+        "key": "c44",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.7554/eLife.93636",
+        "type": "journal-article",
+        "article-title": "Space as a scaffold for rotational generalisation of abstract concepts",
+        "volume": "13",
+        "author": "Pesnot Lerousseau",
+        "year": "2024",
+        "journal-title": "eLife"
+      },
+      {
+        "key": "c45",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1016/s0022-5371(67)80149-x",
+        "type": "journal-article",
+        "article-title": "Implicit Learning of Artificial Grammars 1",
+        "volume": "6",
+        "author": "Reber",
+        "year": "1967",
+        "journal-title": "Journal of Verbal Learning and Verbal Behavior"
+      },
+      {
+        "issue": "3",
+        "key": "c46",
+        "doi-asserted-by": "publisher",
+        "first-page": "147",
+        "DOI": "10.1038/nrn.2015.30",
+        "type": "journal-article",
+        "article-title": "Vicarious trial and error",
+        "volume": "17",
+        "author": "Redish",
+        "year": "2016",
+        "journal-title": "Nature Reviews Neuroscience"
+      },
+      {
+        "key": "c47",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1016/j.cognition.2022.105103",
+        "type": "journal-article",
+        "article-title": "Humans can navigate complex graph structures acquired during latent learning",
+        "volume": "225",
+        "author": "Rmus",
+        "year": "2022",
+        "journal-title": "Cognition"
+      },
+      {
+        "issue": "1.2.5033",
+        "key": "c48",
+        "type": "web-resource",
+        "volume-title": "RStudio: Integrated Development for R",
+        "author": "RStudioTeam",
+        "year": "2019",
+        "unstructured": "RStudioTeam. 2019. RStudio, Inc. RStudio: Integrated Development for R. http://www.rstudio.com/."
+      },
+      {
+        "key": "c49",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.31234/osf.io/z2648",
+        "type": "conference-paper",
+        "article-title": "Compositionality under time pressure",
+        "volume": "45",
+        "author": "Rubino",
+        "year": "2023",
+        "unstructured": "Rubino V, Hamidi M, Dayan P, Wu CM. 2023. Compositionality under time pressure. Proceedings of the Annual Meeting of the Cognitive Science Society."
+      },
+      {
+        "issue": "4",
+        "key": "c50",
+        "doi-asserted-by": "publisher",
+        "first-page": "486",
+        "DOI": "10.1038/nn.3331",
+        "type": "journal-article",
+        "article-title": "Neural representations of events arise from temporal community structure",
+        "volume": "16",
+        "author": "Schapiro",
+        "year": "2013",
+        "journal-title": "Nature Neuroscience"
+      },
+      {
+        "issue": "22",
+        "key": "c51",
+        "doi-asserted-by": "publisher",
+        "first-page": "4885",
+        "DOI": "10.1016/j.cell.2023.09.004",
+        "type": "journal-article",
+        "article-title": "Generative replay underlies compositional inference in the hippocampal-prefrontal circuit",
+        "volume": "186",
+        "author": "Schwartenbeck",
+        "year": "2023",
+        "journal-title": "Cell"
+      },
+      {
+        "issue": "7",
+        "key": "c52",
+        "doi-asserted-by": "publisher",
+        "first-page": "1214",
+        "DOI": "10.1016/j.neuron.2021.02.004",
+        "type": "journal-article",
+        "article-title": "Neural state space alignment for magnitude generalization in humans and recurrent networks",
+        "volume": "109",
+        "author": "Sheahan",
+        "year": "2021",
+        "journal-title": "Neuron"
+      },
+      {
+        "issue": "4820",
+        "key": "c53",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1126/science.3629243",
+        "type": "journal-article",
+        "article-title": "Toward a Universal Law of Generalization for Psychological Science",
+        "volume": "237",
+        "author": "Shepard",
+        "year": "1987",
+        "journal-title": "Science"
+      },
+      {
+        "key": "c54",
+        "doi-asserted-by": "publisher",
+        "first-page": "15",
+        "DOI": "10.1016/j.cobeha.2020.01.015",
+        "type": "journal-article",
+        "article-title": "The prevalence and importance of statistical learning in human cognition and behavior",
+        "volume": "32",
+        "author": "Sherman",
+        "year": "2020",
+        "journal-title": "Current Opinion in Behavioral Sciences"
+      },
+      {
+        "key": "c55",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1073/pnas.2200800119",
+        "type": "journal-article",
+        "article-title": "Neural representational geometry underlies few-shot concept learning",
+        "author": "Sorscher",
+        "year": "2022",
+        "journal-title": "Proceedings of the National Academy of Sciences"
+      },
+      {
+        "key": "c56",
+        "type": "web-resource",
+        "volume-title": "RStan: the R interface to Stan",
+        "author": "Stan Development Team",
+        "year": "2020",
+        "unstructured": "Stan Development Team. 2020. RStan: the R interface to Stan. http://mc-stan.org/."
+      },
+      {
+        "issue": "3",
+        "key": "c57",
+        "doi-asserted-by": "publisher",
+        "first-page": "749",
+        "DOI": "10.1037/rev0000430",
+        "type": "journal-article",
+        "article-title": "A Social Inference Model of Idealization and Devaluation",
+        "volume": "131",
+        "author": "Story",
+        "year": "2024",
+        "journal-title": "Psychological Review"
+      },
+      {
+        "issue": "7",
+        "key": "c58",
+        "doi-asserted-by": "publisher",
+        "first-page": "999",
+        "DOI": "10.1162/jocn_a_01257",
+        "type": "journal-article",
+        "article-title": "Decoding digits and dice with magnetoencephalography: evidence for a shared representation of magnitude",
+        "volume": "30",
+        "author": "Teichmann",
+        "year": "2018",
+        "journal-title": "Journal of Cognitive Neuroscience"
+      },
+      {
+        "key": "c59",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.48550/arxiv.2107.12544",
+        "type": "preprint",
+        "article-title": "Human-Level Reinforcement Learning through Theory-Based Modeling, Exploration, and Planning",
+        "volume-title": "arXiv",
+        "author": "Tsividis",
+        "year": "2021"
+      },
+      {
+        "issue": "2",
+        "key": "c60",
+        "doi-asserted-by": "publisher",
+        "first-page": "399",
+        "DOI": "10.1037/0278-7393.34.2.399",
+        "type": "journal-article",
+        "article-title": "Multidimensional Visual Statistical Learning",
+        "volume": "34",
+        "author": "Turk-Browne",
+        "year": "2008",
+        "journal-title": "Journal of Experimental Psychology: Learning Memory and Cognition"
+      },
+      {
+        "key": "c61",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.48550/arXiv.2202.01682",
+        "type": "preprint",
+        "article-title": "How to build a cognitive map: insights from models of the hippocampal formation",
+        "volume-title": "arXiv",
+        "author": "Whittington",
+        "year": "2022"
+      },
+      {
+        "issue": "5",
+        "key": "c62",
+        "doi-asserted-by": "publisher",
+        "first-page": "1249",
+        "DOI": "10.1016/j.cell.2020.10.024",
+        "type": "journal-article",
+        "article-title": "The Tolman-Eichenbaum Machine: Unifying Space and Relational Memory through Generalization in the Hippocampal Formation",
+        "volume": "183",
+        "author": "Whittington",
+        "year": "2020",
+        "journal-title": "Cell"
+      },
+      {
+        "issue": "2",
+        "key": "c63",
+        "doi-asserted-by": "publisher",
+        "first-page": "297",
+        "DOI": "10.1038/s41593-018-0310-2",
+        "type": "journal-article",
+        "article-title": "Task representations in neural networks trained to perform many cognitive tasks",
+        "volume": "22",
+        "author": "Yang",
+        "year": "2019",
+        "journal-title": "Nature Neuroscience"
+      },
+      {
+        "key": "c64",
+        "doi-asserted-by": "publisher",
+        "first-page": "e3002461",
+        "DOI": "10.1371/journal.pbio.3002461",
+        "type": "journal-article",
+        "article-title": "The representation of abstract goals in working memory is supported by task-congruent neural geometry",
+        "volume": "22",
+        "author": "Zhang",
+        "year": "2024",
+        "journal-title": "PLoS Biology"
+      },
+      {
+        "issue": "2",
+        "key": "c65",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1093/cercor/bhad485",
+        "type": "journal-article",
+        "article-title": "Parallel cognitive maps for multiple knowledge structures in the hippocampal formation",
+        "volume": "34",
+        "author": "Zheng",
+        "year": "2024",
+        "journal-title": "Cerebral Cortex"
+      },
+      {
+        "issue": "7847",
+        "key": "c66",
+        "doi-asserted-by": "publisher",
+        "first-page": "606",
+        "DOI": "10.1038/s41586-020-03061-2",
+        "type": "journal-article",
+        "article-title": "Evolving schema representations in orbitofrontal ensembles during learning",
+        "volume": "590",
+        "author": "Zhou",
+        "year": "2021",
+        "journal-title": "Nature"
+      },
+      {
+        "key": "c67",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.7554/eLife.93158",
+        "type": "journal-article",
+        "article-title": "Shared structure facilitates working memory of multiple sequences",
+        "volume": "12",
+        "author": "Huang",
+        "year": "2024",
+        "journal-title": "eLife"
+      },
+      {
+        "key": "c68",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.7554/eLife.93357.3",
+        "type": "journal-article",
+        "article-title": "Reactivation strength during cued recall is modulated by graph distance within cognitive maps",
+        "author": "Kern",
+        "year": "2024",
+        "journal-title": "eLife"
+      },
+      {
+        "issue": "4",
+        "key": "c69",
+        "doi-asserted-by": "publisher",
+        "first-page": "454",
+        "DOI": "10.1016/j.neuron.2022.12.028",
+        "type": "journal-article",
+        "article-title": "Replay and compositional computation",
+        "volume": "111",
+        "author": "Kurth-Nelson",
+        "year": "2023",
+        "journal-title": "Neuron"
+      },
+      {
+        "issue": "1",
+        "key": "c70",
+        "doi-asserted-by": "publisher",
+        "first-page": "194",
+        "DOI": "10.1016/j.neuron.2016.05.028",
+        "type": "journal-article",
+        "article-title": "Fast Sequences of Non-spatial State Representations in Humans",
+        "volume": "91",
+        "author": "Kurth-Nelson",
+        "year": "2016",
+        "journal-title": "Neuron"
+      },
+      {
+        "key": "c71",
+        "doi-asserted-by": "publisher",
+        "first-page": "1",
+        "DOI": "10.1016/j.cell.2019.06.012",
+        "type": "journal-article",
+        "article-title": "Human Replay Spontaneously Reorganizes Experience",
+        "volume": "178",
+        "author": "Liu",
+        "year": "2019",
+        "journal-title": "Cell"
+      },
+      {
+        "issue": "6544",
+        "key": "c72",
+        "doi-asserted-by": "publisher",
+        "DOI": "10.1126/science.abf1357",
+        "type": "journal-article",
+        "article-title": "Experience replay is associated with efficient nonlocal learning",
+        "volume": "372",
+        "author": "Liu",
+        "year": "2021",
+        "journal-title": "Science"
+      },
+      {
+        "issue": "16",
+        "key": "c72a",
+        "doi-asserted-by": "publisher",
+        "first-page": "4315",
+        "DOI": "10.1016/j.cell.2021.06.012",
+        "type": "journal-article",
+        "article-title": "Impaired neural replay of inferred relationships in schizophrenia",
+        "volume": "184",
+        "author": "Nour",
+        "year": "2021",
+        "journal-title": "Cell"
+      },
+      {
+        "issue": "22",
+        "key": "c73",
+        "doi-asserted-by": "publisher",
+        "first-page": "4885",
+        "DOI": "10.1016/j.cell.2023.09.004",
+        "type": "journal-article",
+        "article-title": "Generative replay underlies compositional inference in the hippocampal-prefrontal circuit",
+        "volume": "186",
+        "author": "Schwartenbeck",
+        "year": "2023",
+        "journal-title": "Cell"
+      }
+    ],
+    "container-title": [],
+    "original-title": [],
+    "link": [
+      {
+        "URL": "https://cdn.elifesciences.org/preprints/107162/elife-preprint-107162-v2.pdf",
+        "content-type": "application/pdf",
+        "content-version": "vor",
+        "intended-application": "text-mining"
+      },
+      {
+        "URL": "https://cdn.elifesciences.org/preprints/107162/elife-preprint-107162-v2.xml",
+        "content-type": "application/xml",
+        "content-version": "vor",
+        "intended-application": "text-mining"
+      },
+      {
+        "URL": "https://elifesciences.org/reviewed-preprints/107162v2/pdf",
+        "content-type": "unspecified",
+        "content-version": "vor",
+        "intended-application": "similarity-checking"
+      }
+    ],
+    "deposited": {
+      "date-parts": [[2026, 11, 3]],
+      "date-time": "2026-11-03T11:50:08Z",
+      "timestamp": 1793706608000
+    },
+    "score": 1,
+    "resource": {
+      "primary": {
+        "URL": "https://elifesciences.org/reviewed-preprints/107162v2"
+      }
+    },
+    "subtitle": [],
+    "short-title": [],
+    "issued": {
+      "date-parts": [[2026, 10, 30]]
+    },
+    "references-count": 74,
+    "version": {
+      "version": "2",
+      "language": "en"
+    },
+    "URL": "https://doi.org/10.7554/elife.107162.2",
+    "archive": ["CLOCKSS"],
+    "relation": {
+      "is-version-of": [
+        {
+          "id-type": "doi",
+          "id": "10.1101/2024.09.20.614119",
+          "asserted-by": "subject"
+        },
+        {
+          "id-type": "doi",
+          "id": "10.7554/eLife.107162.1",
+          "asserted-by": "subject"
+        }
+      ],
+      "has-review": [
+        {
+          "id-type": "doi",
+          "id": "10.7554/eLife.107162.2.sa0",
+          "asserted-by": "object"
+        },
+        {
+          "id-type": "doi",
+          "id": "10.7554/eLife.107162.2.sa1",
+          "asserted-by": "object"
+        },
+        {
+          "id-type": "doi",
+          "id": "10.7554/eLife.107162.2.sa2",
+          "asserted-by": "object"
+        },
+        {
+          "id-type": "doi",
+          "id": "10.7554/eLife.107162.2.sa3",
+          "asserted-by": "object"
+        },
+        {
+          "id-type": "doi",
+          "id": "10.7554/eLife.107162.2.sa4",
+          "asserted-by": "object"
+        }
+      ]
+    },
+    "subject": [],
+    "published": {
+      "date-parts": [[2026, 10, 30]]
+    },
+    "subtype": "preprint"
+  }
+}

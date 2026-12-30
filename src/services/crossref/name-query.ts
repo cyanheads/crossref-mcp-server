@@ -1,7 +1,7 @@
 /**
- * @fileoverview A journal title or funder name as a caller types it, against the one Crossref
- * holds: the respellings worth searching once a query matched nothing, the other spellings of an
- * apostrophe once one matched, and whether two names are the same name. The first two and the last
+ * @fileoverview A journal title, funder name, or member name as a caller types it, against the one
+ * Crossref holds: the respellings worth searching once a query matched nothing, the other spellings
+ * of an apostrophe once one matched, and whether two names are the same name. The first two and the last
  * pull apart on purpose. Crossref matches accents and word breaks, so a respelling keeps them; the
  * comparison drops them, along with everything a respelling changes, so the typed query still
  * compares equal to the record a respelling found.
@@ -24,28 +24,47 @@ export type NameSpelling = {
    */
   readonly unmatchable: RegExp;
   /**
-   * Which reading of dotted initials to try first. A journal title holds `U.S.` as `U S`, which
-   * `U.S.` matches as typed; a funder name holds it as `US`, which only `US` does.
+   * The readings of dotted initials to try, in order. A journal title holds `U.S.` as `U S`, which
+   * `U.S.` matches as typed; a funder name holds it as `US`, which only `US` does. A member's name
+   * holds most of them in a form no query matches, the name copied whole included (`U.S. Fish and
+   * Wildlife Service`), so there they are left out.
    */
-  readonly initials: 'dotted' | 'joined';
+  readonly initials: readonly Initials[];
+  /**
+   * Whether a name typed with "and", or the "und" of a German house, is also looked for without the
+   * word. Crossref matches no query on `&`, and matches no name that holds one on the word, so only
+   * the query without either finds it.
+   */
+  readonly ampersands: boolean;
 };
+
+type Initials = 'dotted' | 'joined' | 'omitted';
 
 export const JOURNAL_SPELLING: NameSpelling = {
   apostrophes: ['\u2019', ' ', '', '\u02bc'],
   unmatchable: /['`\u00b4\u201b\u2032\uff07]/,
-  initials: 'dotted',
+  initials: ['dotted', 'joined'],
+  ampersands: false,
 };
 
 export const FUNDER_SPELLING: NameSpelling = {
   apostrophes: ["'", '\u2019', '', ' '],
   unmatchable: /[`\u00b4\u201b\u2032\uff07]/,
-  initials: 'joined',
+  initials: ['joined', 'dotted'],
+  ampersands: false,
+};
+
+export const MEMBER_SPELLING: NameSpelling = {
+  apostrophes: ["'", '\u2019'],
+  unmatchable: /[`\u00b4\u201b\u2032\uff07]/,
+  initials: ['joined', 'omitted'],
+  ampersands: true,
 };
 
 /**
  * How many of a route's `apostrophes`, from the first, are common. Of the possessives read, they
- * hold 266 of 285 in journal titles and 346 of 360 in funder names, so a list page is checked
- * against these alone.
+ * hold 266 of 285 in journal titles, 346 of 360 in funder names, and all 66 in member names, so a
+ * list page is checked against these alone.
  */
 const COMMON_APOSTROPHES = 2;
 
@@ -128,20 +147,34 @@ export function canNameRecord(query: string): boolean {
  * `query` in standard characters, less the words with no letter or digit, such as `&`. An
  * apostrophe standing alone is such a word, though Unicode counts U+02BC as a letter.
  */
-function plainWords(query: string, initials: NameSpelling['initials']): string {
+function plainWords(query: string, initials: Initials): string {
   const plain = collapseWhitespace(query.replace(INVISIBLE, '').normalize('NFKC'));
   const read =
-    initials === 'joined'
-      ? plain.replace(
+    initials === 'dotted'
+      ? plain
+      : plain.replace(
           INITIALS,
-          (run, next: string | undefined) => run.replace(/[. ]/g, '') + (next ? ' ' : ''),
-        )
-      : plain;
+          (run, next: string | undefined) =>
+            (initials === 'joined' ? run.replace(/[. ]/g, '') : '') + (next ? ' ' : ''),
+        );
   return read
     .split(' ')
     .filter((word) => hasLetterOrDigit(word.replace(APOSTROPHES, '')))
     .join(' ');
 }
+
+/** `query` less each "and" or "und" between two words, where a route's records can hold `&` for it. */
+export function withoutAnd(query: string, { ampersands }: NameSpelling): string {
+  if (!ampersands) return query;
+  const words = query.split(/\s+/);
+  return words
+    .filter((word, i) => i === 0 || i === words.length - 1 || !/^(?:and|und)$/i.test(word))
+    .join(' ');
+}
+
+/** `form` as a respelling sends it. */
+const respelled = (form: string, initials: Initials, spelling: NameSpelling) =>
+  withoutAnd(plainWords(form, initials), spelling);
 
 /** `query` with every apostrophe, and the gap a possessive `s` was cut at, written as `'`. */
 const withApostrophes = (query: string) =>
@@ -176,16 +209,15 @@ export function asksTheSame(a: string, b: string): boolean {
 /**
  * The respellings to search once `query` as typed matched nothing, in order, until one matches.
  * The apostrophe the caller typed leads where the route's records can hold it: a name copied from
- * a record fails on its `&` alone. The other reading of the initials comes last. One that asks
+ * a record fails on its `&` alone. The second reading of the initials comes last. One that asks
  * Crossref what `query` did, or is left with no letter or digit, is not among them.
  */
 export function respellings(query: string, spelling: NameSpelling): readonly string[] {
-  const other: NameSpelling['initials'] = spelling.initials === 'joined' ? 'dotted' : 'joined';
   // Replaced ahead of NFKC, which reads an acute accent typed for an apostrophe as a space.
   const underEach = underEachApostrophe(query, spelling);
   const spelled = spelling.unmatchable.test(query) ? underEach : [query, ...underEach];
-  const forms = [spelling.initials, other].flatMap((initials) =>
-    spelled.map((form) => plainWords(form, initials)),
+  const forms = spelling.initials.flatMap((initials) =>
+    spelled.map((form) => respelled(form, initials, spelling)),
   );
   // Spacing is compared as typed: putting it in standard form is a respelling of its own.
   const asked = [query, ...forms].map(asCrossrefReads);
@@ -205,10 +237,15 @@ export function otherApostrophes(
   spelling: NameSpelling,
 ): readonly OtherApostrophe[] {
   const underEach = underEachApostrophe(query, spelling);
-  const asDotted = [query, ...underEach].map((form) => plainWords(form, 'dotted'));
-  const initials = asDotted.includes(matched) ? 'dotted' : 'joined';
+  // Undefined where the query answered as typed, whose words are then left as they are.
+  const initials =
+    matched === query
+      ? undefined
+      : spelling.initials.find((reading) =>
+          [query, ...underEach].some((form) => respelled(form, reading, spelling) === matched),
+        );
   const forms = underEach.map((form) =>
-    matched === query ? collapseWhitespace(form) : plainWords(form, initials),
+    initials === undefined ? collapseWhitespace(form) : respelled(form, initials, spelling),
   );
   return forms.flatMap((form, i) =>
     form === '' || [matched, ...forms.slice(0, i)].some((asked) => asksTheSame(asked, form))

@@ -43,12 +43,14 @@ function readPackageVersion(): string {
 
 const _packageVersion = readPackageVersion();
 
+const ObjectSchema = z.custom<object>((item) => typeof item === 'object' && item !== null);
+
+/** The body of a single-record route. */
+const RecordSchema = z.object({ message: ObjectSchema });
+
 /** The part of a list body every list route shares: a total, and the records themselves. */
 const ListSchema = z.object({
-  message: z.object({
-    'total-results': z.number(),
-    items: z.array(z.custom<object>((item) => typeof item === 'object' && item !== null)),
-  }),
+  message: z.object({ 'total-results': z.number(), items: z.array(ObjectSchema) }),
 });
 
 /** A body that opens as an HTML page, where a route answers with data. */
@@ -195,6 +197,20 @@ export class CrossrefClient {
     );
   }
 
+  /**
+   * Request one record. Crossref writes a field the record lacks as `null` here, where a list route
+   * leaves the key out, so the `null` keys are dropped and both read as absent. A `null` deeper in
+   * the record is the deposit's own (an unknown year, an amount with no currency) and stays. A body
+   * that holds no record is `malformed_response`.
+   */
+  async requestRecord<T>(path: string, ctx: Context, scope?: RequestScope): Promise<T> {
+    const envelope = await this.request<unknown>(path, ctx, scope);
+    const parsed = RecordSchema.safeParse(envelope);
+    if (!parsed.success) throw this.malformedBody(path, 'a record', ctx);
+    const present = Object.entries(parsed.data.message).filter(([, value]) => value !== null);
+    return Object.fromEntries(present) as T;
+  }
+
   /** Request one page of a list of records. A body that holds no such list is `malformed_response`. */
   async requestList<T>(
     path: string,
@@ -203,19 +219,24 @@ export class CrossrefClient {
   ): Promise<CrossrefListMessage<T>['message']> {
     const envelope = await this.request<CrossrefListMessage<T>>(path, ctx, scope);
     if (!ListSchema.safeParse(envelope).success) {
-      logger.warning(
-        'Crossref request failed',
-        withExtra(ctx, {
-          url: `${this.baseUrl}${path}`,
-          cause: 'The body is not a list of records.',
-        }),
-      );
-      throw upstreamError(
-        MALFORMED_RESPONSE,
-        'Crossref returned HTTP 200 with a body that is not a list of records.',
-      );
+      throw this.malformedBody(path, 'a list of records', ctx);
     }
     return envelope.message;
+  }
+
+  /** The failure for a 200 whose JSON is not `expected`, logged with the URL that answered. */
+  private malformedBody(path: string, expected: string, ctx: Context): McpError {
+    logger.warning(
+      'Crossref request failed',
+      withExtra(ctx, {
+        url: `${this.baseUrl}${path}`,
+        cause: `The body is not ${expected}.`,
+      }),
+    );
+    return upstreamError(
+      MALFORMED_RESPONSE,
+      `Crossref returned HTTP 200 with a body that is not ${expected}.`,
+    );
   }
 
   /**

@@ -85,7 +85,7 @@ export const REQUEST_TIMEOUT = {
   thrownBy: 'service',
   when: 'Crossref did not answer in time, or a call that needs several lookups ran out of time before the last one answered.',
   recovery:
-    'Ask for less work per call — lower rows, name fewer fields, or split a broad query — or raise CROSSREF_TIMEOUT_MS on the server, then retry.',
+    'On a search, ask for less per call: lower rows, name fewer fields, or narrow the query. A lookup of one record has nothing to lower, so send it again in a minute.',
 } as const satisfies ErrorContract;
 
 /**
@@ -162,7 +162,7 @@ export const INVALID_PARAMETER = {
   reason: 'invalid_parameter',
   code: JsonRpcErrorCode.ValidationError,
   thrownBy: 'service',
-  when: 'A value was refused: a filter value of the wrong type or form, or a journal or funder query with no letter or digit. Also when Crossref refused the request without a readable reason.',
+  when: 'A value was refused: a filter value of the wrong type or form, or a journal, funder, or publisher query with no letter or digit. Also when Crossref refused the request without a readable reason.',
   recovery:
     'Correct the value the error message names to the form it states — a type from the listed values, true or false for a has- flag, a yyyy-mm-dd date — then reissue the call.',
 } as const satisfies ErrorContract;
@@ -182,8 +182,8 @@ export const COMMA_IN_FILTER_RECOVERY =
  * for the line and headers together, so the limit moves with the length of the headers. `/works`
  * serves a path and query of 8,000 characters and refuses 8,075.
  *
- * Declared on the three search tools, whose queries, filters, and cursors have no length limit of
- * their own, and outside `UPSTREAM_ERROR_CONTRACT`: only a DOI no publisher registered is long
+ * Declared on the three search tools and crossref_get_member, whose queries, filters, and cursors
+ * have no length limit of their own, and outside `UPSTREAM_ERROR_CONTRACT`: only a DOI no publisher registered is long
  * enough to draw it from the others. Not checked ahead of the request, since the limit is
  * Crossref's to move. `retryable: false`: the same request is refused on every send.
  */
@@ -215,10 +215,11 @@ export function isRequestTooLong(err: unknown): boolean {
  * rows fit, and 190 was refused three times while 180 was served), so neither they nor the
  * request predict the row count that fits. A page of 1,000 collaboration papers was refused again
  * at 500 and at 250 and served at 125, so the recovery puts no number on the halvings. It names
- * both contributor lists because Crossref reads a work's whole one to serve either: a page refused
- * with `author` selected is refused, at the same size, with `editor` alone, and every page measured
- * was served without the two. It is declared on `crossref_search_works` alone, since the journal
- * and funder works lists select no contributors, and outside `UPSTREAM_ERROR_CONTRACT`, since
+ * every list of people because Crossref reads all of a work's to serve any: a page refused with
+ * `author` selected is refused, at the same size, with `editor`, `contributor`, or `chair` alone,
+ * and every page measured was served without the four. It is declared on `crossref_search_works`
+ * alone, since the journal and funder works lists select no one, and outside
+ * `UPSTREAM_ERROR_CONTRACT`, since
  * lowering `rows` means nothing on the single-record tools.
  */
 export const PAGE_TOO_LARGE = {
@@ -228,7 +229,7 @@ export const PAGE_TOO_LARGE = {
   retryable: false,
   when: 'The page was too large for Crossref to assemble, which a page within the rows cap can be when its works carry long author lists.',
   recovery:
-    'Halve rows until the page is served, or pass fields without author and editor — an omitted fields selects both, and contributor lists are what fill a page this large. Trimming rows by a few can be refused again, and reissuing the same call always is.',
+    'Halve rows until the page is served, or pass fields without author, editor, contributor, and chair — an omitted fields selects all four, and lists of people are what fill a page this large. Trimming rows by a few can be refused again, and reissuing the same call always is.',
 } as const satisfies ErrorContract;
 
 /**
@@ -249,12 +250,19 @@ export const STYLE_NOT_FOUND = {
 } as const satisfies ErrorContract;
 
 /**
- * Values an entry's `recovery` quotes for the caller to send back as written. Whenever
- * `upstreamError` puts that recovery on the wire, it declares them as the error's `literals`,
- * so `content[]` renders each as a code span — escaped, the `*` that restarts a cursor walk
- * reads `\*`, which is no cursor Crossref accepts.
+ * The options an error takes when its recovery quotes the `*` that starts a cursor walk, so
+ * `content[]` renders it as a code span: escaped, it reads `\*`, which a caller would send back
+ * with the backslash. `ctx.fail` takes it as its last argument.
  */
-const RECOVERY_LITERALS = new Map<ErrorContract, readonly string[]>([[INVALID_CURSOR, ['*']]]);
+export const CURSOR_START = { literals: ['*'] } as const;
+
+/**
+ * Values an entry's `recovery` quotes for the caller to send back as written. Whenever
+ * `upstreamError` puts that recovery on the wire, it declares them as the error's `literals`.
+ */
+const RECOVERY_LITERALS = new Map<ErrorContract, readonly string[]>([
+  [INVALID_CURSOR, CURSOR_START.literals],
+]);
 
 /**
  * Build an `McpError` against a contract entry, mirroring what `ctx.fail` does inside a
@@ -312,7 +320,7 @@ export function upstreamError(
 /**
  * The contract entry an HTTP status maps to, or `undefined` when the status is the
  * caller's to act on rather than the upstream's. 404 and 400 are deliberately absent:
- * a 400 is Crossref rejecting the request, which `CrossrefService` maps onto the rejection
+ * a 400 is Crossref rejecting the request, which `crossrefRejection` maps onto the rejection
  * reasons above from Crossref's own `type`; a 404 is either the same kind of rejection
  * (`cursor-invalid`, read from the body) or a missing record the tool handlers turn into their
  * own typed reasons (`doi_not_found`, `issn_not_found`). Re-classifying either here would bury

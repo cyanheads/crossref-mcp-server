@@ -25,6 +25,7 @@ vi.mock('@/config/server-config.js', () => ({
     timeoutMs: 10_000,
     clampLimits: true,
     normalizeInputs: true,
+    retractionReasons: false,
   }),
 }));
 
@@ -245,6 +246,43 @@ describe('a DOI Crossref has no record of', () => {
   });
 });
 
+/** Crossref prints a style's editor label for a work that has no editor, as MLA's `edited by ,`. */
+describe('the label of an editor the work does not have', () => {
+  const DOI = '10.1126/science.1225829';
+  const PRINTED = 'Jinek, Martin, et al. “A Title.” Science, edited by , vol. 337, 2012.';
+  const cite = async (
+    row: Record<string, unknown> | undefined,
+    format: 'text' | 'ris' = 'text',
+  ) => {
+    http.route(
+      { match: TRANSFORM, respond: () => new Response(PRINTED) },
+      { match: UPDATE_CHECK, respond: () => (row ? workList([{ DOI, ...row }]) : status(503)) },
+    );
+    const { results } = await formatCitations(
+      new CrossrefClient(),
+      [{ doi: DOI }],
+      { format, style: 'modern-language-association' },
+      createMockContext(),
+    );
+    return results[0];
+  };
+
+  it('comes out once the record says there is none', async () => {
+    expect(await cite({ title: ['A Title'], 'container-title': ['Science'] })).toMatchObject({
+      citation: 'Jinek, Martin, et al. “A Title.” Science, vol. 337, 2012.',
+    });
+  });
+
+  it.each([
+    ['the work has an editor', { editor: [{ family: 'Moyar' }] }, 'text'],
+    ['a title of its own reads like one', { title: ['Smith , ed. Handbook'] }, 'text'],
+    ['the work could not be read', undefined, 'text'],
+    ['the format is not styled text', { title: ['A Title'] }, 'ris'],
+  ] as const)('stays when %s', async (_, row, format) => {
+    expect(await cite(row, format)).toMatchObject({ citation: PRINTED });
+  });
+});
+
 describe('the updates recorded against the works cited', () => {
   it('are asked for in one request, after every citation has settled', async () => {
     http.route(
@@ -259,7 +297,7 @@ describe('the updates recorded against the works cited', () => {
     expect(last.pathname).toBe('/works');
     expect(Object.fromEntries(last.searchParams)).toEqual({
       filter: 'doi:10.1038/171737a0,doi:10.1016/S0140-6736(20)31180-6',
-      select: 'DOI,title,original-title,updated-by',
+      select: 'DOI,title,original-title,container-title,editor,updated-by',
       rows: '2',
     });
     // An encoded comma takes three characters of the request length Crossref limits.
@@ -638,6 +676,7 @@ describe('the 45 s a batch may take', () => {
       timeoutMs: 60_000,
       clampLimits: true,
       normalizeInputs: true,
+      retractionReasons: false,
     });
     http.route(
       { match: TRANSFORM, respond: answerAfter(50_000, citation) },

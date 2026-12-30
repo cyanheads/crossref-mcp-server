@@ -72,7 +72,7 @@ beforeEach(() => {
   >);
 });
 
-const worksPage = { totalResults: 1, itemsPerPage: 1, items: [divergentWork()] };
+const worksPage = { totalResults: 1, items: [divergentWork()] };
 
 /** The `CallToolResult` every surface's `run()` resolves to — both wire surfaces in one object. */
 type ToolRunResult = Awaited<ReturnType<typeof runToolContract>>;
@@ -97,7 +97,6 @@ const SURFACES: Array<{ name: string; arrange: () => void; run: () => Promise<To
         items: [
           {
             title: 'Journal of Unknown Components',
-            'ISSN-L': '1234-5678',
             ISSN: ['1234-5678'],
             counts: { 'total-dois': 1 },
           },

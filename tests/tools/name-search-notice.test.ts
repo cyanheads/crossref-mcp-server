@@ -289,7 +289,7 @@ describe('ambiguousMatch', () => {
   it('lists the page, and every match when the page is all of them', () => {
     const items = [
       { title: 'Nature', ISSN: ['0028-0836', '1476-4687'] },
-      { title: 'Nature &amp; Culture', 'ISSN-L': '1558-6073', ISSN: ['1558-5468'] },
+      { title: 'Nature &amp; Culture', ISSN: ['1558-6073', '1558-5468'] },
       { ISSN: [] },
     ];
     expect(ambiguousMatch('journal', 'Nature', page({ totalResults: 3, items }), 10)).toEqual({

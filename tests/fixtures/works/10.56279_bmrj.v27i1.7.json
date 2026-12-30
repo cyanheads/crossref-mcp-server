@@ -1,0 +1,64 @@
+{
+  "status": "ok",
+  "message-type": "work",
+  "message-version": "1.0.0",
+  "message": {
+    "indexed": {
+      "date-parts": [[2025, 11, 2]],
+      "date-time": "2025-11-02T22:11:46Z",
+      "timestamp": 1762121506516,
+      "version": "build-2065373602"
+    },
+    "reference-count": 0,
+    "publisher": null,
+    "issue": "1",
+    "content-domain": { "domain": [], "crossmark-restriction": false },
+    "short-container-title": ["BMR"],
+    "published-print": { "date-parts": [[2024, 6, 30]] },
+    "DOI": "10.56279\/bmrj.v27i1.7",
+    "type": "journal-article",
+    "created": {
+      "date-parts": [[2024, 6, 18]],
+      "date-time": "2024-06-18T12:41:42Z",
+      "timestamp": 1718714502000
+    },
+    "source": "Crossref",
+    "is-referenced-by-count": 1,
+    "title": [
+      "The Influence of Audit Committees\u2019 Attributes on the Effectiveness of Public Sector Audit Committees in Tanzania"
+    ],
+    "prefix": "10.65085",
+    "volume": "27",
+    "member": null,
+    "published-online": { "date-parts": [[2024, 6, 30]] },
+    "container-title": ["Business Management Review"],
+    "original-title": [],
+    "deposited": {
+      "date-parts": [[2025, 10, 7]],
+      "date-time": "2025-10-07T18:45:20Z",
+      "timestamp": 1759862720000
+    },
+    "score": 1,
+    "resource": {
+      "primary": { "URL": "https:\/\/journals.udsm.ac.tz\/index.php\/bmr\/article\/view\/6533" }
+    },
+    "subtitle": [],
+    "short-title": [],
+    "issued": { "date-parts": [[2024, 6, 30]] },
+    "references-count": 0,
+    "journal-issue": {
+      "issue": "1",
+      "published-online": { "date-parts": [[2024, 6, 30]] },
+      "published-print": { "date-parts": [[2024, 6, 30]] }
+    },
+    "URL": "https:\/\/doi.org\/10.56279\/bmrj.v27i1.7",
+    "relation": {},
+    "ISSN": ["0856-2253", "2546-213X"],
+    "issn-type": [
+      { "type": "print", "value": "0856-2253" },
+      { "type": "electronic", "value": "2546-213X" }
+    ],
+    "subject": [],
+    "published": { "date-parts": [[2024, 6, 30]] }
+  }
+}

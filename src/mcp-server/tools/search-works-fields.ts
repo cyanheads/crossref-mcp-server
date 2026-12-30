@@ -22,6 +22,8 @@ const DEFAULT_FIELDS = {
   type: 'type',
   author: 'authors and authorCount',
   editor: 'editors and editorCount',
+  contributor: 'contributors and contributorCount',
+  chair: 'contributors and contributorCount',
   published: 'published',
   'published-print': 'published',
   'published-online': 'published',
@@ -86,17 +88,26 @@ export const SELECTABLE_FIELDS: readonly SelectName[] = [...DEFAULT_SELECTION, .
 
 /**
  * The names that hold a selection to `SEARCH_WORKS_ROWS_CAP`: free text a record can deposit at
- * any length, with no per-work limit. Every other list that runs long is cut per work (`author`,
- * `editor`, `funder`) or stays short, so any other selection takes Crossref's full page.
+ * any length, with no per-work limit. Every other list that runs long is cut per work (the people
+ * and `funder`) or stays short, so any other selection takes Crossref's full page.
  */
 export const FREE_TEXT_FIELDS: readonly SelectName[] = ['abstract', 'assertion'];
+
+/**
+ * The two names that fill `contributors`. Either one selects both: a record can hold people in only
+ * one of them, and a page that read one alone would count its people as all there are.
+ */
+const CONTRIBUTOR_FIELDS = ['contributor', 'chair'] as const satisfies readonly SelectName[];
 
 /** The names a page carries for this `fields`, and the most `rows` it takes. */
 export function resolveSelection(fields: readonly SelectName[] | undefined): {
   names: readonly SelectName[];
   rowsCap: number;
 } {
-  const names = fields?.length ? fields : DEFAULT_SELECTION;
+  const asked = fields?.length ? fields : DEFAULT_SELECTION;
+  const names = CONTRIBUTOR_FIELDS.some((name) => asked.includes(name))
+    ? [...asked, ...CONTRIBUTOR_FIELDS.filter((name) => !asked.includes(name))]
+    : asked;
   const freeText = FREE_TEXT_FIELDS.some((name) => names.includes(name));
   return { names, rowsCap: freeText ? SEARCH_WORKS_ROWS_CAP : ROWS_CEILING };
 }

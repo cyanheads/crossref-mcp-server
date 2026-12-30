@@ -126,6 +126,37 @@ export function hasCommaInValue(filter: Readonly<Record<string, string>>): boole
   return Object.values(filter).some((value) => COMMA_IN_VALUE.test(value));
 }
 
+/**
+ * What the first page of a filter that only lists DOIs adds to its notice: the ones no record
+ * matched, or, when `rows` cut the matches short, the `rows` that reads them all. A caller screening
+ * a reference list would otherwise have to compare the two lists to see that a work was never
+ * checked, and about a million DOIs are aliases, which match no row. `undefined` when each DOI has
+ * its record, and for a filter with any other key, which can leave out a DOI Crossref does hold.
+ */
+export function doiListNotice(
+  filter: Readonly<Record<string, string>> | undefined,
+  { found, rows, totalResults }: { found: readonly string[]; rows: number; totalResults: number },
+): string | undefined {
+  if (!filter) return;
+  const records = new Set(found.map((doi) => doi.toLowerCase()));
+  const listed = new Map<string, boolean>();
+  for (const pair of filterPairs(filter)) {
+    if (pair === '') continue;
+    if (!pair.startsWith('doi:')) return;
+    const spellings = doiSpellings(pair.slice('doi:'.length));
+    listed.set(
+      spellings[0].toLowerCase(),
+      spellings.some((doi) => records.has(doi.toLowerCase())),
+    );
+  }
+  if (found.length < totalResults) {
+    return `The doi filter lists ${listed.size} DOIs and rows is ${rows}, so ${totalResults - found.length} of the ${totalResults} matching works are not on this page. Set rows to ${listed.size} to read them in one call, with any DOI that matched no record named here.`;
+  }
+  const unmatched = [...listed].filter(([, matched]) => !matched).map(([doi]) => doi);
+  if (unmatched.length === 0) return;
+  return `${unmatched.length} of the ${listed.size} ${listed.size === 1 ? 'DOI' : 'DOIs'} in the doi filter matched no record: ${unmatched.join('; ')}. A retired DOI matches none, nor does one another agency registered; crossref_get_work resolves the first and names the agency of the second.`;
+}
+
 /** What to say about each title filter when nothing matched, in the order it is said. */
 const EXACT_TITLE_NOTICES = {
   'container-title':

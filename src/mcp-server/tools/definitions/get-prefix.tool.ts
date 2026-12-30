@@ -15,7 +15,7 @@ import { UPSTREAM_ERROR_CONTRACT } from '@/services/crossref/upstream-errors.js'
 export const getPrefixTool = tool('crossref_get_prefix', {
   title: 'Get Prefix Owner',
   description:
-    'Resolves a DOI prefix — the registrant portion of a DOI, e.g. "10.1038" — to the Crossref member its prefix record names: the publisher name and numeric member ID. That member is the prefix\'s registrant, so for a title transferred to another publisher it is not the member holding the DOI now — crossref_get_work\'s memberId names that one. The Crossref prefix record carries only these three facts (no counts, coverage, or flags); the returned memberId chains directly into crossref_get_member for the full publisher record.',
+    'Resolves a DOI prefix — the registrant portion of a DOI, e.g. "10.1038" — to the Crossref member its prefix record names: the publisher name and numeric member ID. That member is the prefix\'s registrant, so for a title transferred to another publisher it is not the member holding the DOI now — crossref_get_work\'s memberId names that one. The prefix record holds nothing else (no counts, coverage, or flags); pass memberId to crossref_get_member for the full publisher record.',
   annotations: { readOnlyHint: true, idempotentHint: true },
 
   input: z.object({
@@ -23,7 +23,7 @@ export const getPrefixTool = tool('crossref_get_prefix', {
       .string()
       .regex(/^10\.\d+$/, {
         message:
-          'DOI prefix must be "10." followed by digits, e.g. "10.1038". Pass the registrant prefix only — no "/suffix".',
+          'DOI prefix must be "10." followed by digits, e.g. "10.1038", with no "/suffix". For who publishes a whole DOI now, read memberId from crossref_get_work.',
       })
       .describe(
         'DOI prefix in the format "10.NNNN" — the registrant portion of a DOI with no "/suffix", e.g. "10.1038" or "10.1371".',

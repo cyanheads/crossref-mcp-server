@@ -35,13 +35,23 @@ export type CrossrefInstitution = CrossrefAffiliation & {
   acronym?: string[];
 };
 
-/** A single author or contributor on a Crossref work. */
+/**
+ * One role a person holds on a work: a code from Crossref's own vocabulary (`author`, `reviewer`,
+ * `corresponding-author`) or from CRediT (`formal-analysis`).
+ */
+export type CrossrefContributorRole = { role?: string | null; vocabulary?: string };
+
+/** One entry of a work's `author`, `editor`, `translator`, `contributor`, or `chair` list. */
 export type CrossrefAuthor = {
   given?: string;
   family?: string;
+  /** `Jr.`, `III`, and the like, which `family` leaves out. */
+  suffix?: string;
   name?: string;
   ORCID?: string;
   affiliation?: CrossrefAffiliation[];
+  /** The code naming the list the entry sits in, then any others. A placeholder entry holds `[null]`. */
+  role?: (CrossrefContributorRole | null)[];
   sequence?: string;
 };
 
@@ -254,7 +264,17 @@ export type RawCrossrefWork = {
   author?: CrossrefAuthor[];
   editor?: CrossrefAuthor[];
   translator?: CrossrefAuthor[];
+  /** Everyone whose role has no list of its own: the reviewer of a peer review, the readers of a thesis. */
+  contributor?: CrossrefAuthor[];
+  /** The chairs of a thesis. */
+  chair?: CrossrefAuthor[];
   abstract?: string;
+  /** What a dataset, database, or component is, where an article deposits an abstract. */
+  description?: string;
+  /** Deposited on posted content: which version of the work the record is (`"2"`, `"v1"`). */
+  version?: { version?: string; language?: string };
+  /** The organization or committee behind a standard, apart from its `publisher`. */
+  'standards-body'?: { name?: string; acronym?: string };
   'is-referenced-by-count'?: number;
   'references-count'?: number;
   'container-title'?: string[];
@@ -325,11 +345,10 @@ export type RawCrossrefWork = {
 
 /** Raw journal record from Crossref /journals endpoint. */
 export type RawCrossrefJournal = {
-  ISSN?: string[];
-  /** Each ISSN with its form. `type` is `null` on some entries; the list is empty, not absent, on a journal with no ISSN. */
-  'issn-type'?: Array<{ value: string; type?: string | null }>;
-  /** Not carried by Crossref journal records; typed nullable so an explicit `null` is never projected. */
-  'ISSN-L'?: string | null;
+  /** An entry is `null` on some journals, beside the ISSNs they have. */
+  ISSN?: Array<string | null>;
+  /** Each ISSN with its form, `null` where `ISSN` is. `type` is `null` on some entries; the list is empty, not absent, on a journal with no ISSN. */
+  'issn-type'?: Array<{ value: string | null; type?: string | null }>;
   title?: string;
   publisher?: string;
   'last-status-check-time'?: number;
@@ -375,6 +394,9 @@ export type RawCrossrefFunder = {
   descendants?: string[];
 };
 
+/** The works a member's per-type coverage is a share of. */
+export type CoverageWindow = 'all' | 'current' | 'backfile';
+
 /**
  * Raw member (publisher/organization) record from Crossref /members/{id}.
  * `coverage` is a flat map of `<category>-current` / `<category>-backfile` → 0–1 fraction;
@@ -397,6 +419,12 @@ export type RawCrossrefMember = {
     backfile?: Record<string, number>;
   };
   coverage?: Record<string, number>;
+  /**
+   * `coverage` split by window and then work type, its categories named without a window beside a
+   * `last-status-check-time` timestamp. `all` covers every record of a type; the other two cover
+   * works with an issued date, so a type that has none is in `all` alone.
+   */
+  'coverage-type'?: Partial<Record<CoverageWindow, Record<string, Record<string, number>>>>;
   flags?: Record<string, boolean>;
   location?: string;
   tokens?: string[];
@@ -409,14 +437,6 @@ export type RawCrossrefPrefix = {
   member?: string;
   name?: string;
   prefix?: string;
-};
-
-/** Crossref REST API message envelope for a single item. */
-export type CrossrefSingleMessage<T> = {
-  status: string;
-  'message-type': string;
-  'message-version': string;
-  message: T;
 };
 
 /** Crossref REST API message envelope for a list. */

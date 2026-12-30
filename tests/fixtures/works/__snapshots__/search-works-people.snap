@@ -1,0 +1,301 @@
+{
+  "10.1101/2020.03.22.002386": {
+    "structuredContent": {
+      "works": [
+        {
+          "doi": "10.1101/2020.03.22.002386",
+          "authors": [
+            {
+              "given": "David E.",
+              "family": "Gordon"
+            },
+            {
+              "given": "Gwendolyn M.",
+              "family": "Jang"
+            },
+            {
+              "given": "Mehdi",
+              "family": "Bouhaddou"
+            },
+            {
+              "given": "Jiewei",
+              "family": "Xu"
+            },
+            {
+              "given": "Kirsten",
+              "family": "Obernier"
+            },
+            {
+              "given": "Matthew J.",
+              "family": "O’Meara"
+            },
+            {
+              "given": "Jeffrey Z.",
+              "family": "Guo"
+            },
+            {
+              "given": "Danielle L.",
+              "family": "Swaney"
+            },
+            {
+              "given": "Tia A.",
+              "family": "Tummino"
+            },
+            {
+              "given": "Ruth",
+              "family": "Huettenhain"
+            },
+            {
+              "given": "Robyn M.",
+              "family": "Kaake"
+            },
+            {
+              "given": "Alicia L.",
+              "family": "Richards"
+            },
+            {
+              "given": "Beril",
+              "family": "Tutuncuoglu"
+            },
+            {
+              "given": "Helene",
+              "family": "Foussard"
+            },
+            {
+              "given": "Jyoti",
+              "family": "Batra"
+            },
+            {
+              "given": "Kelsey",
+              "family": "Haas"
+            },
+            {
+              "given": "Maya",
+              "family": "Modak"
+            },
+            {
+              "given": "Minkyu",
+              "family": "Kim"
+            },
+            {
+              "given": "Paige",
+              "family": "Haas"
+            },
+            {
+              "given": "Benjamin J.",
+              "family": "Polacco"
+            },
+            {
+              "given": "Hannes",
+              "family": "Braberg"
+            },
+            {
+              "given": "Jacqueline M.",
+              "family": "Fabius"
+            },
+            {
+              "given": "Manon",
+              "family": "Eckhardt"
+            },
+            {
+              "given": "Margaret",
+              "family": "Soucheray"
+            },
+            {
+              "given": "Melanie J.",
+              "family": "Bennett"
+            }
+          ],
+          "authorCount": 100
+        }
+      ],
+      "totalResults": 1,
+      "returned": 1,
+      "truncated": true,
+      "cap": 25,
+      "notice": "Author lists were capped at 25 per work — 1 of the 1 work on this page carries more authors than are shown. Each work reports its full deposited total as authorCount; call crossref_get_work with that work doi to page its whole author list, or raise authorLimit to widen the cap here."
+    },
+    "text": "### 10.1101/2020.03.22.002386\n**DOI:** 10.1101/2020.03.22.002386\n**Authors:** David E. Gordon, Gwendolyn M. Jang, Mehdi Bouhaddou, Jiewei Xu, Kirsten Obernier, Matthew J. O’Meara, Jeffrey Z. Guo, Danielle L. Swaney, Tia A. Tummino, Ruth Huettenhain, Robyn M. Kaake, Alicia L. Richards, Beril Tutuncuoglu, Helene Foussard, Jyoti Batra, Kelsey Haas, Maya Modak, Minkyu Kim, Paige Haas, Benjamin J. Polacco, Hannes Braberg, Jacqueline M. Fabius, Manon Eckhardt, Margaret Soucheray, Melanie J. Bennett — showing 25 of 100; call crossref_get_work with doi 10.1101/2020.03.22.002386 to page the rest\n\n\n\n**totalResults:** 1\n**returned:** 1\n**truncated:** true\n**cap:** 25\n> Author lists were capped at 25 per work — 1 of the 1 work on this page carries more authors than are shown. Each work reports its full deposited total as authorCount; call crossref_get_work with that work doi to page its whole author list, or raise authorLimit to widen the cap here."
+  },
+  "10.1096/fasebj.29.1_supplement.729.14": {
+    "structuredContent": {
+      "works": [
+        {
+          "doi": "10.1096/fasebj.29.1_supplement.729.14",
+          "authors": [
+            {
+              "given": "Alphonce",
+              "family": "Marealle"
+            },
+            {
+              "given": "Julie",
+              "family": "Makani"
+            },
+            {
+              "given": "Fenella",
+              "family": "Kirkham"
+            },
+            {
+              "given": "Andrew",
+              "family": "Prentice"
+            },
+            {
+              "given": "Sharon",
+              "family": "Cox",
+              "suffix": "Dr"
+            }
+          ],
+          "authorCount": 5
+        }
+      ],
+      "totalResults": 1,
+      "returned": 1
+    },
+    "text": "### 10.1096/fasebj.29.1_supplement.729.14\n**DOI:** 10.1096/fasebj.29.1_supplement.729.14\n**Authors:** Alphonce Marealle, Julie Makani, Fenella Kirkham, Andrew Prentice, Sharon Cox Dr\n\n\n\n**totalResults:** 1\n**returned:** 1"
+  },
+  "10.1093/oxfordhb/9780199355228.001.0001": {
+    "structuredContent": {
+      "works": [
+        {
+          "doi": "10.1093/oxfordhb/9780199355228.001.0001",
+          "editors": [
+            {
+              "given": "Dean",
+              "family": "Moyar"
+            }
+          ],
+          "editorCount": 1
+        }
+      ],
+      "totalResults": 1,
+      "returned": 1
+    },
+    "text": "### 10.1093/oxfordhb/9780199355228.001.0001\n**DOI:** 10.1093/oxfordhb/9780199355228.001.0001\n**Editors:** Dean Moyar\n\n\n\n**totalResults:** 1\n**returned:** 1"
+  },
+  "10.47094/978-65-6036-545-2": {
+    "structuredContent": {
+      "works": [
+        {
+          "doi": "10.47094/978-65-6036-545-2",
+          "authors": [
+            {
+              "given": "Regina Márcia Soares",
+              "family": "Cavalcante"
+            }
+          ],
+          "authorCount": 1,
+          "editors": [
+            {
+              "given": "Daniel Luís Viana",
+              "family": "Cruz"
+            },
+            {
+              "given": "Amâncio António de Sousa",
+              "family": "Carvalho"
+            },
+            {
+              "given": "Cássio",
+              "family": "Brancaleone"
+            },
+            {
+              "given": "Marcelo Luiz Bezerra da",
+              "family": "Silva"
+            },
+            {
+              "given": "Pauliana Valéria Machado",
+              "family": "Galvão"
+            },
+            {
+              "given": "Plínio Pereira",
+              "family": "Gomes Júnior"
+            },
+            {
+              "given": "Walter Santos",
+              "family": "Evangelista Júnior"
+            },
+            {
+              "given": "Wendel José Teles",
+              "family": "Pontes"
+            },
+            {
+              "given": "Camyla Rocha de Carvalho",
+              "family": "Guedine"
+            },
+            {
+              "given": "Cristieli Sérgio de Menezes",
+              "family": "Oliveira"
+            },
+            {
+              "given": "Hugo Barbosa do",
+              "family": "Nascimento"
+            },
+            {
+              "given": "Marcio Luiz Lima",
+              "family": "Taga"
+            }
+          ],
+          "editorCount": 12
+        }
+      ],
+      "totalResults": 1,
+      "returned": 1
+    },
+    "text": "### 10.47094/978-65-6036-545-2\n**DOI:** 10.47094/978-65-6036-545-2\n**Authors:** Regina Márcia Soares Cavalcante\n**Editors:** Daniel Luís Viana Cruz, Amâncio António de Sousa Carvalho, Cássio Brancaleone, Marcelo Luiz Bezerra da Silva, Pauliana Valéria Machado Galvão, Plínio Pereira Gomes Júnior, Walter Santos Evangelista Júnior, Wendel José Teles Pontes, Camyla Rocha de Carvalho Guedine, Cristieli Sérgio de Menezes Oliveira, Hugo Barbosa do Nascimento, Marcio Luiz Lima Taga\n\n\n\n**totalResults:** 1\n**returned:** 1"
+  },
+  "10.1039/d4ra08825e/v2/review1": {
+    "structuredContent": {
+      "works": [
+        {
+          "doi": "10.1039/d4ra08825e/v2/review1"
+        }
+      ],
+      "totalResults": 1,
+      "returned": 1
+    },
+    "text": "### 10.1039/d4ra08825e/v2/review1\n**DOI:** 10.1039/d4ra08825e/v2/review1\n\n\n\n**totalResults:** 1\n**returned:** 1"
+  },
+  "10.5555/roles": {
+    "structuredContent": {
+      "works": [
+        {
+          "doi": "10.5555/roles",
+          "authors": [
+            {
+              "given": "Harry Y.",
+              "family": "McSween",
+              "suffix": "Jr."
+            },
+            {
+              "name": "ATLAS & CMS"
+            },
+            {}
+          ],
+          "authorCount": 3,
+          "editors": [
+            {
+              "family": "Moyar"
+            }
+          ],
+          "editorCount": 1
+        }
+      ],
+      "totalResults": 1,
+      "returned": 1
+    },
+    "text": "### 10.5555/roles\n**DOI:** 10.5555/roles\n**Authors:** Harry Y. McSween Jr., ATLAS & CMS\n**Editors:** Moyar\n\n\n\n**totalResults:** 1\n**returned:** 1"
+  },
+  "10.5555/nobody": {
+    "structuredContent": {
+      "works": [
+        {
+          "doi": "10.5555/nobody",
+          "authors": [],
+          "authorCount": 0
+        }
+      ],
+      "totalResults": 1,
+      "returned": 1
+    },
+    "text": "### 10.5555/nobody\n**DOI:** 10.5555/nobody\n\n\n\n**totalResults:** 1\n**returned:** 1"
+  }
+}

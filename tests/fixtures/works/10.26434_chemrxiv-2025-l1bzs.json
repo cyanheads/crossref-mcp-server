@@ -1,0 +1,175 @@
+{
+  "status": "ok",
+  "message-type": "work",
+  "message-version": "1.0.0",
+  "message": {
+    "indexed": {
+      "date-parts": [[2026, 9, 2]],
+      "date-time": "2026-09-02T04:21:07Z",
+      "timestamp": 1788322867451,
+      "version": "build-2803163510"
+    },
+    "posted": { "date-parts": [[2025, 1, 9]] },
+    "reference-count": 0,
+    "publisher": "American Chemical Society (ACS)",
+    "license": [
+      {
+        "start": {
+          "date-parts": [[2025, 1, 9]],
+          "date-time": "2025-01-09T00:00:00Z",
+          "timestamp": 1736380800000
+        },
+        "content-version": "unspecified",
+        "delay-in-days": 0,
+        "URL": "https:\/\/creativecommons.org\/licenses\/by-nc-nd\/4.0\/"
+      }
+    ],
+    "content-domain": { "domain": [], "crossmark-restriction": false },
+    "short-container-title": [],
+    "abstract": "<jats:p>Traditional trial-and-error methods for materials discovery are too slow to meet the urgent demands posed by the rapid progression of climate change. This urgency has driven the increasing interest in integrating robotics and machine learning into materials research to accelerate experimental learning. However, idealized decision-making frameworks to achieve maximum sampling efficiency are not always compatible with high-throughput experimental workflows inside a laboratory. For multistep chemical processes, differences in hardware capacities can complicate the digital framework by introducing constraints on the maximum number of samples in each step of the experiment, hence causing varying batch sizes in variable selection within the same batch. Therefore, designing flexible sampling algorithms is necessary to accommodate the multi-step synthesis with practical sampling constraints unique to each high-throughput workflow. In this work, we designed and employed three strategies on a high-throughput robotic platform to optimize the sulfonation reaction of redox-active molecules used in flow batteries. Our strategies adapt to the multi-step experimental workflow, where their formulation and heating steps are separate, causing varying batch size requirements. By strategically sampling using clustering and mixed-variable batch Bayesian optimization, we were able to iteratively identify optimal conditions that maximize the yields. Our work presents a new approach that allows tailoring the ML decision-making to suit the practical constraints in individual HTP platforms, followed by performing resource-efficient yield optimization using already existing and available open-source Python libraries.<\/jats:p>",
+    "DOI": "10.26434\/chemrxiv-2025-l1bzs",
+    "type": "posted-content",
+    "created": {
+      "date-parts": [[2025, 1, 9]],
+      "date-time": "2025-01-09T06:34:37Z",
+      "timestamp": 1736404477000
+    },
+    "source": "Crossref",
+    "is-referenced-by-count": 11,
+    "title": [
+      "Autonomous Organic Synthesis for Redox Flow Batteries via Flexible Batch Bayesian Optimization"
+    ],
+    "prefix": "10.26434",
+    "author": [
+      {
+        "ORCID": "https:\/\/orcid.org\/0009-0002-7738-7760",
+        "authenticated-orcid": false,
+        "given": "Clara",
+        "family": "Tamura",
+        "sequence": "first",
+        "affiliation": [
+          {
+            "id": [
+              { "id": "https:\/\/ror.org\/00cvxb145", "id-type": "ROR", "asserted-by": "publisher" }
+            ],
+            "name": "University of Washington",
+            "place": ["United States"]
+          }
+        ],
+        "role": [{ "vocabulary": "crossref", "role": "author" }]
+      },
+      {
+        "given": "Heather",
+        "family": "Job",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "id": [
+              { "id": "https:\/\/ror.org\/05h992307", "id-type": "ROR", "asserted-by": "publisher" }
+            ],
+            "name": "Pacific Northwest National Laboratory",
+            "place": ["United States"]
+          }
+        ],
+        "role": [{ "vocabulary": "crossref", "role": "author" }]
+      },
+      {
+        "given": "Henry",
+        "family": "Chang",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "id": [
+              { "id": "https:\/\/ror.org\/00cvxb145", "id-type": "ROR", "asserted-by": "publisher" }
+            ],
+            "name": "University of Washington",
+            "place": ["United States"]
+          }
+        ],
+        "role": [{ "vocabulary": "crossref", "role": "author" }]
+      },
+      {
+        "ORCID": "https:\/\/orcid.org\/0000-0002-5453-4695",
+        "authenticated-orcid": false,
+        "given": "Wei",
+        "family": "Wang",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "id": [
+              { "id": "https:\/\/ror.org\/05h992307", "id-type": "ROR", "asserted-by": "publisher" }
+            ],
+            "name": "Pacific Northwest National Laboratory",
+            "place": ["United States"]
+          }
+        ],
+        "role": [{ "vocabulary": "crossref", "role": "author" }]
+      },
+      {
+        "given": "Yangang",
+        "family": "Liang",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "id": [
+              { "id": "https:\/\/ror.org\/05h992307", "id-type": "ROR", "asserted-by": "publisher" }
+            ],
+            "name": "Pacific Northwest National Laboratory",
+            "place": ["United States"]
+          }
+        ],
+        "role": [{ "vocabulary": "crossref", "role": "author" }]
+      },
+      {
+        "ORCID": "https:\/\/orcid.org\/0000-0002-6179-1390",
+        "authenticated-orcid": false,
+        "given": "Shijing",
+        "family": "Sun",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "id": [
+              { "id": "https:\/\/ror.org\/00cvxb145", "id-type": "ROR", "asserted-by": "publisher" }
+            ],
+            "name": "University of Washington",
+            "place": ["United States"]
+          }
+        ],
+        "role": [{ "vocabulary": "crossref", "role": "author" }]
+      }
+    ],
+    "member": "316",
+    "container-title": [],
+    "original-title": [],
+    "link": [
+      {
+        "URL": "https:\/\/chemrxiv.org\/doi\/pdf\/10.26434\/chemrxiv-2025-l1bzs",
+        "content-type": "unspecified",
+        "content-version": "vor",
+        "intended-application": "similarity-checking"
+      }
+    ],
+    "deposited": {
+      "date-parts": [[2026, 5, 14]],
+      "date-time": "2026-05-14T10:10:45Z",
+      "timestamp": 1778753445000
+    },
+    "score": 1,
+    "resource": {
+      "primary": { "URL": "https:\/\/chemrxiv.org\/doi\/full\/10.26434\/chemrxiv-2025-l1bzs" }
+    },
+    "subtitle": [],
+    "short-title": [],
+    "issued": { "date-parts": [[2025, 1, 9]] },
+    "references-count": 0,
+    "URL": "https:\/\/doi.org\/10.26434\/chemrxiv-2025-l1bzs",
+    "relation": {
+      "is-preprint-of": [
+        { "id-type": "doi", "id": "10.1039\/D5DD00017C", "asserted-by": "subject" }
+      ]
+    },
+    "subject": [],
+    "published": { "date-parts": [[2025, 1, 9]] },
+    "subtype": "preprint"
+  }
+}

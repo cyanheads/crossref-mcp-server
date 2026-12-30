@@ -38,7 +38,6 @@ afterEach(() => {
 function makeSearchResult(overrides: Record<string, unknown> = {}) {
   return {
     totalResults: 1500,
-    itemsPerPage: 20,
     items: [
       {
         DOI: '10.1038/nature12373',
@@ -675,6 +674,31 @@ describe('searchWorksTool', () => {
 
     const text = blockText(searchWorksTool.format!(result)[0]);
     expect(text).toContain('### In vivo CRISPR biosensing\n');
+  });
+
+  it('keeps the suffix of an author and an editor on both surfaces', async () => {
+    const ctx = createMockContext({ errors: searchWorksTool.errors });
+    mockSearchWorks.mockResolvedValue(
+      makeSearchResult({
+        items: [
+          {
+            DOI: '10.1126/sciadv.adu4391',
+            author: [{ given: 'William A.', family: 'Goddard', suffix: 'III' }],
+            editor: [{ given: 'C.D.', family: 'Mote', suffix: 'Jr.' }],
+          },
+        ],
+      }),
+    );
+
+    const result = await searchWorksTool.handler(searchWorksTool.input.parse({}), ctx);
+
+    expect(result.works[0]).toMatchObject({
+      authors: [{ given: 'William A.', family: 'Goddard', suffix: 'III' }],
+      editors: [{ given: 'C.D.', family: 'Mote', suffix: 'Jr.' }],
+    });
+    const text = blockText(searchWorksTool.format!(result)[0]);
+    expect(text).toContain('William A. Goddard III');
+    expect(text).toContain('C.D. Mote Jr.');
   });
 
   it('accepts rows >= 0 (leaving oversized values to clamp) and refuses negatives and floats', () => {
@@ -1692,6 +1716,128 @@ describe('searchWorksTool cursor walk order', () => {
   });
 });
 
+/**
+ * Crossref moved reviewers out of `author`, so `query.author` finds none of them;
+ * `query.contributor` matches everyone a work names.
+ */
+describe('searchWorksTool queryContributor', () => {
+  it('reaches the service beside the other terms', async () => {
+    mockSearchWorks.mockResolvedValue(makeSearchResult());
+    await runToolContract(searchWorksTool, {
+      queryContributor: 'Saralar',
+      queryTitle: 'mathematics',
+      filter: { type: 'peer-review' },
+    });
+    expect(mockSearchWorks.mock.calls[0]?.[0]).toMatchObject({
+      queryContributor: 'Saralar',
+      queryTitle: 'mathematics',
+      filter: { type: 'peer-review' },
+    });
+  });
+
+  it('ranks a cursor walk by relevance, as every other query term does', async () => {
+    mockSearchWorks.mockResolvedValue(makeSearchResult());
+    await runToolContract(searchWorksTool, { queryContributor: 'Saralar', cursor: '*' });
+    expect(mockSearchWorks.mock.calls[0]?.[0]).toMatchObject({ sort: 'score' });
+  });
+});
+
+describe('searchWorksTool queryAffiliation', () => {
+  it.each([
+    [{ queryAuthor: 'Baker', queryAffiliation: 'University of Washington' }],
+    [{ queryAuthor: 'Baker', 'query.affiliation': 'University of Washington' }],
+  ])('%j reaches the service as queryAffiliation', async (args) => {
+    mockSearchWorks.mockResolvedValue(makeSearchResult());
+    await runToolContract(searchWorksTool, args as never);
+    expect(mockSearchWorks.mock.calls[0]?.[0]).toMatchObject({
+      queryAuthor: 'Baker',
+      queryAffiliation: 'University of Washington',
+    });
+  });
+
+  it('ranks a cursor walk by relevance, as every other query term does', async () => {
+    mockSearchWorks.mockResolvedValue(makeSearchResult());
+    await runToolContract(searchWorksTool, { queryAffiliation: 'MIT', cursor: '*' });
+    expect(mockSearchWorks.mock.calls[0]?.[0]).toMatchObject({ sort: 'score' });
+  });
+
+  it('reads as omitted when blank', async () => {
+    mockSearchWorks.mockResolvedValue(makeSearchResult());
+    const result = await runToolContract(searchWorksTool, { queryAffiliation: ' ' });
+    expect(mockSearchWorks.mock.calls[0]?.[0]).not.toHaveProperty('queryAffiliation');
+    expect(contentText(result.content)).toContain('Every search term supplied was blank');
+  });
+});
+
+/**
+ * A DOI Crossref aliased to another (1,049,383 of them on 2026-12-25) matches no row in a `doi`
+ * filter, so a caller screening a reference list has to be told which ones were never looked at.
+ */
+describe('searchWorksTool unmatched DOIs of a doi filter', () => {
+  const WAKEFIELD = '10.1016/s0140-6736(97)11096-0';
+  const NATURE = '10.1038/nature12373';
+  const page = (dois: string[], totalResults = dois.length) => ({
+    totalResults,
+    items: dois.map((DOI) => ({ DOI, type: 'journal-article', title: [DOI] })),
+  });
+  const noticeOf = async (args: Record<string, unknown>) =>
+    (
+      (await runToolContract(searchWorksTool, args as never)).structuredContent as {
+        notice?: string;
+      }
+    ).notice;
+
+  it('names each listed DOI with no record, on both surfaces', async () => {
+    mockSearchWorks.mockResolvedValue(page([NATURE, WAKEFIELD]));
+    const result = await runToolContract(searchWorksTool, {
+      filter: { doi: `${WAKEFIELD.toUpperCase()},doi:10.9999/nope,doi:https://doi.org/${NATURE}` },
+    });
+    const { notice } = result.structuredContent as { notice: string };
+    expect(notice).toContain('1 of the 3 DOIs in the doi filter matched no record: 10.9999/nope.');
+    expect(notice).toContain('crossref_get_work');
+    expect(renderedText(contentText(result.content))).toContain('10.9999/nope');
+  });
+
+  it('counts a DOI found under its cleaned-up spelling as matched', async () => {
+    mockSearchWorks.mockResolvedValue(page([NATURE]));
+    expect(await noticeOf({ filter: { doi: `${NATURE}.` } })).toBeUndefined();
+  });
+
+  it('names every DOI when none matched', async () => {
+    mockSearchWorks.mockResolvedValue(page([]));
+    const notice = await noticeOf({ filter: { doi: '10.9999/a,doi:10.9999/b' } });
+    expect(notice).toContain('No results matched the query.');
+    expect(notice).toContain(
+      '2 of the 2 DOIs in the doi filter matched no record: 10.9999/a; 10.9999/b.',
+    );
+  });
+
+  it('names the rows that reads every listed DOI when rows cut the matches short', async () => {
+    mockSearchWorks.mockResolvedValue(page([NATURE], 2));
+    const filter = { doi: `${NATURE},doi:${WAKEFIELD},doi:10.9999/nope` };
+    const notice = await noticeOf({ filter, rows: 1 });
+    expect(notice).toBe(
+      'The doi filter lists 3 DOIs and rows is 1, so 1 of the 2 matching works are not on this page. Set rows to 3 to read them in one call, with any DOI that matched no record named here.',
+    );
+  });
+
+  it.each([
+    ['a cursor walk pages the list', page([NATURE], 2), { cursor: '*' }],
+    ['the page asked for no works', page([], 1), { rows: 0 }],
+    ['the page starts past the first match', page([NATURE], 1), { offset: 1 }],
+    ['a query term can leave the DOI out', page([NATURE]), { query: 'living cell' }],
+    [
+      'another filter can leave the DOI out',
+      page([NATURE]),
+      { filter: { doi: `${NATURE},doi:10.9999/nope`, 'has-update': 'true' } },
+    ],
+  ])('says nothing when %s', async (_, result, extra) => {
+    mockSearchWorks.mockResolvedValue(result);
+    const notice = await noticeOf({ filter: { doi: `${NATURE},doi:10.9999/nope` }, ...extra });
+    expect(notice ?? '').not.toContain('doi filter');
+  });
+});
+
 /** What the tool's text tells a caller, where a wrong word costs a call or a wrong count. */
 describe('searchWorksTool descriptions', () => {
   const { properties } = z.toJSONSchema(searchWorksTool.input, { io: 'input' }) as unknown as {
@@ -1728,10 +1874,10 @@ describe('searchWorksTool descriptions', () => {
     for (const rule of [
       'A comma ends a value and starts the next filter, so no value can contain one; to match either of two values, repeat the key right after the comma: {"type":"journal-article,type:book"}.',
       'container-title and group-title match the whole title exactly, letter case included; for a journal title matched loosely, filter on issn or pass queryContainerTitle.',
-      'One call holds 100 DOIs in a doi filter, or 70 in the long 10.1002/(sici)… form.',
+      'One call holds 100 DOIs in a doi filter, or 70 in the long 10.1002/(sici)… form: set rows to their number, and notice names any that matched no record.',
       'A from-…-date or until-…-date bound takes a date or a UTC time (2025-06-01T10:00:00Z, the form created and deposited come back in).',
       'funder matches only works that name the funder by its Funder Registry ID.',
-      'has-funder-ror-id "true"',
+      'its total is not a funding count',
       'An aliased DOI matches no row in a doi filter; crossref_get_work resolves it to its prime record.',
       'from-approved-date and until-approved-date',
     ]) {

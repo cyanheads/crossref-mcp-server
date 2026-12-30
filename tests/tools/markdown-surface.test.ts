@@ -1,7 +1,7 @@
 /**
  * @fileoverview `structuredContent` and `content[]` are two surfaces over the same values, and
  * a reader of the second must not lose what a reader of the first keeps. The escape that keeps
- * them in agreement is one rule at one boundary, so this file drives it over all seven tools at
+ * them in agreement is one rule at one boundary, so this file drives it over all eight tools at
  * once: a tool that renders a deposited value without it fails here rather than in a client.
  * @module tests/tools/markdown-surface.test
  */
@@ -96,6 +96,14 @@ function probeWork() {
     author: [{ given: DEPOSITED, family: DEPOSITED, affiliation: [{ name: DEPOSITED }] }],
     editor: [{ given: DEPOSITED, family: DEPOSITED, affiliation: [{ name: DEPOSITED }] }],
     translator: [{ given: DEPOSITED, family: DEPOSITED, affiliation: [{ name: DEPOSITED }] }],
+    contributor: [
+      {
+        given: DEPOSITED,
+        family: DEPOSITED,
+        affiliation: [{ name: DEPOSITED }],
+        role: [{ role: NORMALIZED }],
+      },
+    ],
     funder: [{ name: DEPOSITED, award: [NORMALIZED] }],
     license: [{ URL: 'https://example.com/license', 'content-version': NORMALIZED }],
     link: [
@@ -119,7 +127,7 @@ function probeWork() {
   };
 }
 
-const worksPage = { totalResults: 1, itemsPerPage: 1, items: [probeWork()] };
+const worksPage = { totalResults: 1, items: [probeWork()] };
 
 /** The `CallToolResult` every surface's `run()` resolves to — both wire surfaces in one object. */
 type ToolRunResult = Awaited<ReturnType<typeof runToolContract>>;
@@ -146,6 +154,11 @@ const SURFACES: Array<{ name: string; arrange: () => void; run: () => Promise<To
     run: () => runToolContract(searchWorksTool, { query: 'probe' }),
   },
   {
+    name: 'crossref_search_works with authorDetails',
+    arrange: () => service.searchWorks.mockResolvedValue(worksPage),
+    run: () => runToolContract(searchWorksTool, { query: 'probe', authorDetails: true }),
+  },
+  {
     name: 'crossref_search_works selecting funder, license, and link',
     arrange: () => service.searchWorks.mockResolvedValue(worksPage),
     run: () =>
@@ -162,7 +175,6 @@ const SURFACES: Array<{ name: string; arrange: () => void; run: () => Promise<To
         items: [
           {
             title: DEPOSITED,
-            'ISSN-L': '1234-5678',
             ISSN: ['1234-5678'],
             publisher: DEPOSITED,
             counts: { 'total-dois': 7 },
@@ -263,14 +275,15 @@ describe('the Markdown surface of every tool', () => {
   });
 
   /**
-   * Editors and translators are rendered in sections of their own, through the same line an
+   * Everyone but the authors is rendered in a section of their own, through the same line an
    * author is — the probe above fails if any of them skips the escape, and this pins that each
    * line is the one under its own label rather than the author line counted again.
    */
   it.each([
-    ['editors', '**Editors:**'],
-    ['translators', '**Translators:**'],
-  ])('escapes the %s crossref_get_work renders, under their label', async (field, label) => {
+    ['editors', '**Editors:**', ''],
+    ['translators', '**Translators:**', ''],
+    ['contributors', '**Contributors:**', ` [roles: ${ESCAPED}]`],
+  ])('escapes the %s crossref_get_work renders, under their label', async (field, label, roles) => {
     service.getWork.mockResolvedValue(probeWork());
     const result = await runToolContract(getWorkTool, { doi: '10.1000/probe' });
     const lines = result.content.flatMap((block) => blockText(block).split('\n'));
@@ -280,7 +293,7 @@ describe('the Markdown surface of every tool', () => {
       [field]: [{ given: NORMALIZED, family: NORMALIZED, affiliation: [{ name: NORMALIZED }] }],
     });
     expect(at).toBeGreaterThan(-1);
-    expect(lines[at + 1]).toBe(`- ${ESCAPED} ${ESCAPED} — ${ESCAPED}`);
+    expect(lines[at + 1]).toBe(`- ${ESCAPED} ${ESCAPED}${roles} — ${ESCAPED}`);
   });
 
   /** Each deposited string on a line of its own, read back from the line that names it. */
@@ -341,8 +354,8 @@ describe('the Markdown surface of every tool', () => {
     }
   });
 
-  /** The same titles, and the editors, where a search row renders them on lines of its own. */
-  it('escapes the subtitle, original title, and editors crossref_search_works renders', async () => {
+  /** The same titles, and the people, where a search row renders them on lines of its own. */
+  it('escapes the subtitle, original title, editors, and contributors crossref_search_works renders', async () => {
     service.searchWorks.mockResolvedValue(worksPage);
     const result = await runToolContract(searchWorksTool, { query: 'probe' });
     const lines = result.content.flatMap((block) => blockText(block).split('\n'));
@@ -359,6 +372,7 @@ describe('the Markdown surface of every tool', () => {
     expect(lines).toContain(`*${ESCAPED}*`);
     expect(lines).toContain(`**Original title:** ${ESCAPED} original`);
     expect(lines).toContain(`**Editors:** ${ESCAPED} ${ESCAPED}`);
+    expect(lines).toContain(`**Contributors:** ${ESCAPED} ${ESCAPED} (${ESCAPED})`);
     expect(renderedText(lines.join('\n')).split('\n')).toContain(NORMALIZED);
   });
 
@@ -465,7 +479,6 @@ describe('the Markdown surface of every tool', () => {
     const values = raw.map((value, i) => ({ value, count: raw.length - i }));
     service.searchWorks.mockResolvedValue({
       totalResults: 9,
-      itemsPerPage: 0,
       items: [],
       facets: [{ name: 'affiliation', values }],
     });
@@ -513,7 +526,6 @@ describe('the Markdown surface of every tool', () => {
     const values = cases.map(([value], i) => ({ value, count: cases.length - i }));
     service.searchWorks.mockResolvedValue({
       totalResults: 9,
-      itemsPerPage: 0,
       items: [],
       facets: [{ name: 'affiliation', values }],
     });
@@ -615,7 +627,7 @@ describe('the heading every tool renders from a deposited name', () => {
       arrange: () =>
         service.searchJournals.mockResolvedValue({
           totalResults: 1,
-          items: [{ title: CLOSING, 'ISSN-L': '1234-5678', ISSN: ['1234-5678'] }],
+          items: [{ title: CLOSING, ISSN: ['1234-5678'] }],
         }),
       run: () => runToolContract(searchJournalsTool, { query: 'probe' }),
     },

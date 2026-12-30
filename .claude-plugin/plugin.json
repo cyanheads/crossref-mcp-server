@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "crossref-mcp-server",
   "version": "0.7.0",
-  "description": "Resolve DOIs, search 190M+ scholarly works, fetch references, and look up publishers via the Crossref REST API. STDIO or Streamable HTTP.",
+  "description": "Resolve DOIs, search 190M+ Crossref works, fetch references, format citations, and look up journals, funders, and publishers via MCP. STDIO or Streamable HTTP.",
   "author": {
     "name": "Casey Hand",
     "email": "casey@caseyjhand.com",
@@ -12,14 +12,24 @@
   "repository": "https://github.com/cyanheads/crossref-mcp-server",
   "license": "Apache-2.0",
   "keywords": [
+    "crossref",
+    "doi",
+    "scholarly-metadata",
+    "academic-search",
+    "research",
+    "citations",
+    "bibtex",
+    "bibliometrics",
+    "retractions",
     "mcp",
     "mcp-server",
     "model-context-protocol",
-    "crossref",
-    "doi",
-    "scholarly",
-    "research",
-    "citations"
+    "typescript",
+    "bun",
+    "stdio",
+    "streamable-http",
+    "ai-agent",
+    "cyanheads"
   ],
   "userConfig": {
     "CROSSREF_MAILTO": {
@@ -27,6 +37,12 @@
       "title": "Crossref polite-pool email",
       "description": "Optional. Sent in the User-Agent header for Crossref's polite pool; without it requests use the anonymous pool with stricter rate limits.",
       "default": ""
+    },
+    "CROSSREF_RETRACTION_REASONS": {
+      "type": "boolean",
+      "title": "Reasons for retractions",
+      "description": "Return the reasons Retraction Watch records with each retraction-watch update. The first call that needs them downloads a 70 MB file, which is renewed daily and kept in memory as about 6 MB.",
+      "default": false
     }
   },
   "mcpServers": {
@@ -35,7 +51,8 @@
       "args": ["-y", "@cyanheads/crossref-mcp-server"],
       "env": {
         "MCP_TRANSPORT_TYPE": "stdio",
-        "CROSSREF_MAILTO": "${user_config.CROSSREF_MAILTO}"
+        "CROSSREF_MAILTO": "${user_config.CROSSREF_MAILTO}",
+        "CROSSREF_RETRACTION_REASONS": "${user_config.CROSSREF_RETRACTION_REASONS}"
       }
     }
   }

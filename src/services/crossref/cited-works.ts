@@ -1,8 +1,8 @@
 /**
  * @fileoverview What a citation batch needs to know of the works it cites and no citation says: the
- * updates Crossref records against each — retractions, corrections, expressions of concern — and
- * its titles, read in one `/works` request for all of them. A side request: the citations stand
- * without it.
+ * updates Crossref records against each — retractions, corrections, expressions of concern — its
+ * titles, and whether it has an editor, read in one `/works` request for all of them. A side
+ * request: the citations stand without it.
  * @module services/crossref/cited-works
  */
 
@@ -20,6 +20,8 @@ const CitedWorkSchema = z.object({
   DOI: z.string(),
   title: z.array(z.string()).default([]),
   'original-title': z.array(z.string()).default([]),
+  'container-title': z.array(z.string()).default([]),
+  editor: z.array(z.unknown()).default([]),
   'updated-by': z
     .array(
       z.object({
@@ -35,8 +37,11 @@ const CitedWorkSchema = z.object({
     .default([]),
 });
 
-/** One cited work. Either list is empty when Crossref holds none. */
+/** One cited work. Each list is empty when Crossref holds none. */
 export interface CitedWork {
+  /** The journal, or the book and its series, as deposited. */
+  readonly containerTitles: readonly string[];
+  readonly hasEditor: boolean;
   /** Titles and original titles, as deposited. */
   readonly titles: readonly string[];
   readonly updates: CrossrefUpdate[];
@@ -63,7 +68,7 @@ export async function readCitedWorks(
 
   const params = worksSearchParams({
     filter: { doi: [...asked.values()].join(',doi:') },
-    fields: ['title', 'original-title', 'updated-by'],
+    fields: ['title', 'original-title', 'container-title', 'editor', 'updated-by'],
     // Crossref's default page of 20 is short of a full batch.
     rows: asked.size,
   });
@@ -85,8 +90,13 @@ export async function readCitedWorks(
   for (const item of list.data.message.items) {
     const row = CitedWorkSchema.safeParse(item);
     if (!row.success) continue;
-    const { DOI, title, 'original-title': originalTitle, 'updated-by': updates } = row.data;
-    works.set(DOI.toLowerCase(), { titles: [...title, ...originalTitle], updates });
+    const work = row.data;
+    works.set(work.DOI.toLowerCase(), {
+      containerTitles: work['container-title'],
+      hasEditor: work.editor.length > 0,
+      titles: [...work.title, ...work['original-title']],
+      updates: work['updated-by'],
+    });
   }
   return works;
 }

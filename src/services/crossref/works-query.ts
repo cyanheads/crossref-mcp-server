@@ -17,6 +17,8 @@ export type WorksSearchOptions = {
   queryBibliographic?: string;
   queryTitle?: string;
   queryAuthor?: string;
+  queryContributor?: string;
+  queryAffiliation?: string;
   queryContainerTitle?: string;
   filter?: Record<string, string>;
   fields?: readonly string[];
@@ -52,7 +54,6 @@ export type WorksListOptions = {
 /** Result of a works search, including pagination metadata. */
 export type WorksSearchResult = {
   totalResults: number;
-  itemsPerPage: number;
   nextCursor?: string | undefined;
   items: RawCrossrefWork[];
   /** Present when the response carried facet counts, in the order Crossref sent the facets. */
@@ -85,6 +86,8 @@ export function worksSearchParams(
   if (opts.queryBibliographic) params.set('query.bibliographic', opts.queryBibliographic);
   if (opts.queryTitle) params.set('query.title', opts.queryTitle);
   if (opts.queryAuthor) params.set('query.author', opts.queryAuthor);
+  if (opts.queryContributor) params.set('query.contributor', opts.queryContributor);
+  if (opts.queryAffiliation) params.set('query.affiliation', opts.queryAffiliation);
   if (opts.queryContainerTitle) params.set('query.container-title', opts.queryContainerTitle);
   if (opts.rows != null) params.set('rows', String(opts.rows));
 
@@ -112,8 +115,8 @@ export function worksSearchParams(
    * that drops it yields records nothing downstream can resolve. Crossref's
    * select names are case-sensitive ("DOI" is valid, "doi" is rejected as
    * select-not-available), so the dedupe matches exactly. crossref_search_works
-   * admits only the names its summary projects, so a miscased or unprojected
-   * name is refused by the tool schema before it reaches here.
+   * admits only the names its summary projects: before a name reaches here, one in
+   * another case is respelled as listed and an unlisted one is refused.
    */
   if (opts.fields && opts.fields.length > 0) {
     const fields = opts.fields.includes('DOI') ? opts.fields : ['DOI', ...opts.fields];
@@ -205,7 +208,6 @@ export function toWorksSearchResult(
   const facets = msg.facets === undefined ? undefined : readFacets(msg.facets);
   return {
     totalResults: msg['total-results'],
-    itemsPerPage: msg['items-per-page'],
     items: msg.items,
     ...(msg['next-cursor'] !== undefined && { nextCursor: msg['next-cursor'] }),
     ...(facets !== undefined && { facets }),

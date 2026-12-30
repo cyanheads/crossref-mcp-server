@@ -40,7 +40,7 @@ const JOURNALS = /^https:\/\/api\.crossref\.test\/journals\?/;
 const FUNDERS = /^https:\/\/api\.crossref\.test\/funders\?/;
 
 const WORK = { DOI: '10.5555/w1', type: 'journal-article', title: ['A work'] };
-const JOURNAL = { title: 'Blood Cells', 'ISSN-L': '1079-5146', ISSN: ['1079-5146'] };
+const JOURNAL = { title: 'Blood Cells', ISSN: ['1079-5146'] };
 const FUNDER = { id: '100000001', name: 'National Science Foundation', 'replaced-by': [] };
 
 const http = createFetchMock();

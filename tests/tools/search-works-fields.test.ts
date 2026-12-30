@@ -17,7 +17,7 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createFetchMock, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { Parser } from 'commonmark';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { renderedText } from '../helpers/content.js';
+import { commonmark, renderedText } from '../helpers/content.js';
 import { singleRecord, type ToolResult, textOf, workList } from '../helpers/crossref-responses.js';
 
 vi.mock('@/config/server-config.js', () => ({
@@ -47,6 +47,8 @@ const DEFAULT_SELECT = [
   'type',
   'author',
   'editor',
+  'contributor',
+  'chair',
   'published',
   'published-print',
   'published-online',
@@ -224,9 +226,6 @@ describe('crossref_search_works fields', () => {
     expect(searchWorksTool.input.shape.fields.description).toContain(
       'references-count → referencesCount',
     );
-    for (const sort of ['references-count', 'published-print', 'published-online', 'updated']) {
-      expect(searchWorksTool.description).toContain(sort);
-    }
   });
 
   /**
@@ -551,7 +550,21 @@ describe('crossref_search_works fields', () => {
     expect(textOf(result)).not.toMatch(/Updated by|Update notice for/);
   });
 
-  it.each([[['reference']], [['doi']], [['title', 'isbn']], [['funder', 'Funder']]])(
+  /** Crossref refuses a name in another case, so each goes upstream in its own spelling. */
+  it.each([
+    [['doi'], 'DOI'],
+    [['title', 'isbn'], 'DOI,title,ISBN'],
+    [['Container-Title', ' issn '], 'DOI,container-title,ISSN'],
+  ])('reads %j as the listed names whatever their case', async (fields, select) => {
+    http.route({ match: WORKS, respond: () => workList([]) });
+
+    const result = await runToolContract(searchWorksTool, { query: 'q', fields } as never);
+
+    expect(result.isError).toBeFalsy();
+    expect(selected()).toEqual(select.split(','));
+  });
+
+  it.each([[['reference']], [['title', 'issn-l']], [['funders']]])(
     'refuses %j before any request, naming the accepted values',
     async (fields) => {
       const result = await runToolContract(searchWorksTool, { query: 'q', fields } as never);
@@ -1562,6 +1575,410 @@ describe('crossref_search_works editor cap', () => {
   });
 });
 
+/**
+ * The people deposited outside the author and editor lists. How a role is read and which entries
+ * are left out is tabled in `work-contributors.test.ts`; these prove the row, over captured
+ * records where one shows the case.
+ */
+describe('crossref_search_works contributors', () => {
+  const REVIEW = captured('10.5256_f1000research.210046.r547643.json');
+  const CHAIRED = captured('10.32469_10355_60386.json');
+  const PLACEHOLDER = captured('10.14264_d171147.json');
+
+  const readers = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({ family: `R${i}`, role: [{ role: 'reader' }] }));
+
+  it.each([
+    [
+      'the reviewer of a peer review',
+      REVIEW,
+      { given: 'İpek', family: 'Saralar', roles: ['reviewer'] },
+      '**Contributors:** İpek Saralar (reviewer)',
+    ],
+    [
+      'the chair of a thesis',
+      CHAIRED,
+      { given: 'Bradley R.', family: 'Curs', roles: ['chair'] },
+      '**Contributors:** Bradley R. Curs (chair)',
+    ],
+  ])('returns %s with fields omitted, on both surfaces', async (_label, record, person, line) => {
+    serve(record);
+
+    const result = await runToolContract(searchWorksTool, { filter: { doi: String(record.DOI) } });
+
+    expect(firstWork(result)).toMatchObject({ contributorCount: 1, contributors: [person] });
+    expect(textOf(result).split('\n')).toContain(line);
+  });
+
+  it.each([
+    ['contributor', ['DOI', 'contributor', 'chair']],
+    ['chair', ['DOI', 'chair', 'contributor']],
+  ])('returns doi and every contributor alone under fields ["%s"]', async (name, names) => {
+    serve({
+      DOI: '10.5555/thesis',
+      author: [{ family: 'X' }],
+      contributor: [{ family: 'B', role: [{ role: 'reader' }] }],
+      chair: [{ family: 'A', role: [{ role: 'chair' }] }],
+    });
+
+    const result = await runToolContract(searchWorksTool, { query: 'q', fields: [name] } as never);
+
+    expect(selected()).toEqual(names);
+    expect(firstWork(result)).toEqual({
+      doi: '10.5555/thesis',
+      contributorCount: 2,
+      contributors: [
+        { family: 'B', roles: ['reader'] },
+        { family: 'A', roles: ['chair'] },
+      ],
+    });
+  });
+
+  it('counts and returns nobody for the entry of a thesis that names no one', async () => {
+    serve(PLACEHOLDER);
+
+    const result = await runToolContract(searchWorksTool, { query: 'q' });
+
+    expect(firstWork(result)).toMatchObject({ authorCount: 1 });
+    expect(firstWork(result)).not.toHaveProperty('contributors');
+    expect(firstWork(result)).not.toHaveProperty('contributorCount');
+    expect(textOf(result)).not.toContain('Contributors:');
+  });
+
+  it('shows a contributor deposited with a role and no name', async () => {
+    serve({
+      DOI: '10.5555/anonymous',
+      contributor: [
+        { sequence: 'first', role: [{ role: 'reviewer' }, { role: 'other' }] },
+        { family: 'Named', role: [null] },
+      ],
+    });
+
+    const result = await runToolContract(searchWorksTool, { query: 'q' });
+
+    expect(firstWork(result)).toMatchObject({
+      contributorCount: 2,
+      contributors: [{ roles: ['reviewer', 'other'] }, { family: 'Named' }],
+    });
+    expect(textOf(result)).toContain('**Contributors:** (unknown) (reviewer, other), Named\n');
+  });
+
+  it('cuts the list at authorLimit after leaving out the empty entries, saying so on both surfaces', async () => {
+    serve(
+      {
+        DOI: '10.5555/four',
+        author: [{ family: 'A' }],
+        contributor: [{ sequence: 'additional', role: [null] }, ...readers(3)],
+        chair: [{ family: 'C' }],
+      },
+      { DOI: '10.5555/two', contributor: readers(2) },
+    );
+
+    const result = await runToolContract(searchWorksTool, { query: 'q', authorLimit: 2 });
+
+    const page = result.structuredContent as Record<string, unknown> & {
+      works: Record<string, unknown>[];
+    };
+    const [cut, whole] = page.works;
+    expect(cut).toMatchObject({
+      contributorCount: 4,
+      contributors: [
+        { family: 'R0', roles: ['reader'] },
+        { family: 'R1', roles: ['reader'] },
+      ],
+    });
+    expect(whole).toMatchObject({ contributorCount: 2 });
+    const notice =
+      'Contributor lists were capped at 2 per work — 1 of the 2 works on this page carries more contributors than are shown. Each work reports its full deposited total as contributorCount; call crossref_get_work with that work doi for its whole contributor list, or raise authorLimit to widen the cap here.';
+    expect(page).toMatchObject({ truncated: true, cap: 2, notice });
+    expect(textOf(result)).toContain(notice);
+    expect(textOf(result)).toContain(
+      '**Contributors:** R0 (reader), R1 (reader) — showing 2 of 4; call crossref_get_work with doi 10.5555/four for the whole list',
+    );
+  });
+
+  it.each([['contributor'], ['chair']])(
+    'reads authorLimit for fields ["%s"], naming its clamp',
+    async (name) => {
+      serve({ DOI: '10.5555/w', [name]: readers(1) });
+
+      const result = await runToolContract(searchWorksTool, {
+        query: 'q',
+        fields: [name],
+        authorLimit: 1000,
+      } as never);
+
+      expect((result.structuredContent as { notice?: string }).notice).toBe(
+        'authorLimit 1000 is above the per-call cap of 500, so 500 was applied.',
+      );
+    },
+  );
+});
+
+/**
+ * The people of a row as they were returned before contributors, roles, and `authorDetails`, both
+ * surfaces, by record: the file was written by that code and is never regenerated. The captured
+ * records hold ORCIDs, affiliations, a cut author list, and editor lists; the deposited ones hold
+ * what no captured record does.
+ */
+describe('crossref_search_works people named alone', () => {
+  const PEOPLE = [
+    captured('10.1101_2020.03.22.002386.json'),
+    captured('10.1096_fasebj.29.1_supplement.729.14.json'),
+    captured('10.1093_oxfordhb_9780199355228.001.0001.json'),
+    captured('10.47094_978-65-6036-545-2.json'),
+    captured('10.1039_d4ra08825e_v2_review1.json'),
+    {
+      DOI: '10.5555/roles',
+      author: [
+        {
+          given: 'Harry Y.',
+          family: 'McSween',
+          suffix: 'Jr.',
+          ORCID: 'https://orcid.org/0000-0001-5000-0007',
+          sequence: 'first',
+          affiliation: [{ name: 'University of *Tennessee*' }],
+          role: [
+            { role: 'author', vocabulary: 'crossref' },
+            { role: 'corresponding-author', vocabulary: 'crossref' },
+          ],
+        },
+        { name: 'ATLAS &amp; CMS', sequence: 'additional', affiliation: [] },
+        { sequence: 'additional', affiliation: [], role: [null] },
+      ],
+      editor: [{ family: 'Moyar', role: [{ role: 'editor' }, { role: 'supervision' }] }],
+    },
+    { DOI: '10.5555/nobody', author: [], editor: [] },
+  ];
+
+  it('returns every row as it was, on both surfaces', async () => {
+    const out: Record<string, unknown> = {};
+    for (const record of PEOPLE) {
+      http.reset();
+      serve(record);
+      const result = await runToolContract(searchWorksTool, {
+        query: 'q',
+        fields: ['author', 'editor'],
+      });
+      out[record.DOI as string] = {
+        structuredContent: result.structuredContent,
+        text: textOf(result),
+      };
+    }
+
+    await expect(`${JSON.stringify(out, null, 2)}\n`).toMatchFileSnapshot(
+      '../fixtures/works/__snapshots__/search-works-people.snap',
+    );
+  });
+});
+
+/**
+ * Each person of a row as crossref_get_work returns them, on request. The shapes and the line are
+ * that tool's, tabled in `work-contributors.test.ts`; these prove the switch, the rows it leaves
+ * alone, and the list each work's people become.
+ */
+describe('crossref_search_works authorDetails', () => {
+  /** Six authors at two institutions, three with an ORCID. */
+  const WEI_WANG = captured('10.26434_chemrxiv-2025-l1bzs.json');
+  const CREDITED = captured('10.3390_lubricants14090356.json');
+  const PNNL = {
+    name: 'Pacific Northwest National Laboratory',
+    ror: 'https://ror.org/05h992307',
+  };
+
+  type Row = Record<string, unknown> & {
+    doi: string;
+    authors?: Record<string, unknown>[];
+    editors?: Record<string, unknown>[];
+    contributors?: Record<string, unknown>[];
+  };
+
+  async function search(records: Record<string, unknown>[], input: Record<string, unknown>) {
+    http.reset();
+    serve(...records);
+    const result = await runToolContract(searchWorksTool, { query: 'q', ...input } as never);
+    expect(result.isError).toBeFalsy();
+    return {
+      structured: result.structuredContent as Record<string, unknown> & { works: Row[] },
+      text: textOf(result),
+      url: http.calls[0]?.request.url,
+    };
+  }
+
+  it('says where each author is, one to a line, for the author a coauthor made match', async () => {
+    const { structured, text } = await search([WEI_WANG], { authorDetails: true });
+
+    expect(structured.works[0]?.authors?.[3]).toEqual({
+      given: 'Wei',
+      family: 'Wang',
+      orcid: 'https://orcid.org/0000-0002-5453-4695',
+      affiliation: [PNNL],
+    });
+    // Deposited without an ORCID.
+    expect(structured.works[0]?.authors?.[1]).toEqual({
+      given: 'Heather',
+      family: 'Job',
+      affiliation: [PNNL],
+    });
+    expect(text).toContain(
+      '\n\n**Authors:**\n- Clara Tamura [ORCID: https://orcid.org/0009-0002-7738-7760] — University of Washington (https://ror.org/00cvxb145)\n',
+    );
+    expect(text.split('\n')).toContain(
+      '- Wei Wang [ORCID: https://orcid.org/0000-0002-5453-4695] — Pacific Northwest National Laboratory (https://ror.org/05h992307)',
+    );
+  });
+
+  it.each([
+    ['omitted fields', {}],
+    ['people fields', { fields: ['author', 'editor', 'contributor', 'chair'] }],
+    ['a cut list', { authorLimit: 1 }],
+    ['every field', { fields: ACCEPTED }],
+  ])('returns the same page for false as for nothing, with %s', async (_label, input) => {
+    const records = RECORDS.map(({ score: _score, ...record }) => record);
+    const page = { rows: records.length, ...input };
+
+    const omitted = await search(records, page);
+    const off = await search(records, { ...page, authorDetails: false });
+
+    expect(off).toEqual(omitted);
+    expect(JSON.stringify(off.structured.works.map((w) => [w.authors, w.editors]))).not.toMatch(
+      /"(orcid|affiliation|roles)"/,
+    );
+  });
+
+  it('changes nothing, and raises nothing, when fields selects no one', async () => {
+    const without = await search([WEI_WANG], { fields: ['title'] });
+    const withDetails = await search([WEI_WANG], { fields: ['title'], authorDetails: true });
+
+    expect(withDetails).toEqual(without);
+  });
+
+  it('asks Crossref for the same page, at the rows its fields allow', async () => {
+    const page = { fields: ['DOI', 'author'], rows: 1000 };
+    const without = await search([WEI_WANG], page);
+    const withDetails = await search([WEI_WANG], { ...page, authorDetails: true });
+
+    expect(withDetails.url).toBe(without.url);
+    expect(new URL(withDetails.url ?? '').searchParams.get('rows')).toBe('1000');
+    expect(withDetails.structured).not.toHaveProperty('notice');
+  });
+
+  it('returns each person of every captured record as crossref_get_work does, author order aside', async () => {
+    const { structured } = await search(RECORDS, {
+      rows: RECORDS.length,
+      authorLimit: 500,
+      authorDetails: true,
+    });
+
+    expect(structured.works).toHaveLength(RECORDS.length);
+    let detailed = 0;
+    for (const [i, row] of structured.works.entries()) {
+      http.reset();
+      http.route({ match: /./, respond: () => singleRecord({ ...RECORDS[i], subtype: 'other' }) });
+      const result = await runToolContract(getWorkTool, { doi: row.doi, limit: 500 });
+      const whole = result.structuredContent as Row;
+      for (const list of ['authors', 'editors', 'contributors'] as const) {
+        const people = whole[list]?.map(({ sequence: _sequence, ...person }) => person);
+        expect(row[list], `${row.doi} ${list}`).toEqual(people);
+        detailed += people?.filter((p) => p.orcid ?? p.affiliation ?? p.roles).length ?? 0;
+      }
+    }
+    expect(detailed).toBeGreaterThan(200);
+  });
+
+  it('carries the roles of an author beyond authorship', async () => {
+    const { structured, text } = await search([CREDITED], { authorDetails: true });
+
+    expect(structured.works[0]?.authors?.[3]).toMatchObject({
+      family: 'Li',
+      roles: ['writing-review-editing', 'supervision', 'project-administration'],
+    });
+    expect(text).toContain(
+      '- Kun Li [roles: writing-review-editing, supervision, project-administration] — Hefei General Machinery Research Institute Co., Ltd., Hefei 230031, China\n',
+    );
+  });
+
+  /** One of everything: a person with nothing deposited, an organization, and all three lists. */
+  const MIXED = {
+    DOI: '10.5555/mixed',
+    title: ['Mixed'],
+    author: [
+      { given: 'A', family: 'One', ORCID: 'https://orcid.org/1', sequence: 'first' },
+      { name: 'Group', affiliation: [], sequence: 'additional' },
+      { sequence: 'additional', affiliation: [], role: [null] },
+    ],
+    editor: [{ family: 'E', affiliation: [{ name: 'MIT' }, { name: 'ETH *Z*' }] }],
+    chair: [{ family: 'C', role: [{ role: 'chair' }], ORCID: 'https://orcid.org/2' }],
+    'is-referenced-by-count': 3,
+  };
+
+  it('lists all three groups one person to a line, each list closed before what follows it', async () => {
+    const { structured, text } = await search([MIXED, { DOI: '10.5555/next', title: ['Next'] }], {
+      authorDetails: true,
+    });
+
+    expect(structured.works[0]).toMatchObject({
+      authors: [{ given: 'A', family: 'One', orcid: 'https://orcid.org/1' }, { name: 'Group' }, {}],
+      editors: [{ family: 'E', affiliation: [{ name: 'MIT' }, { name: 'ETH *Z*' }] }],
+      contributors: [{ family: 'C', roles: ['chair'], orcid: 'https://orcid.org/2' }],
+    });
+    expect(commonmark(text)).toContain(
+      [
+        '<p><strong>Authors:</strong></p>',
+        '<ul>',
+        '<li>A One [ORCID: https://orcid.org/1]</li>',
+        '<li>Group</li>',
+        '<li>(unknown)</li>',
+        '</ul>',
+        '<p><strong>Editors:</strong></p>',
+        '<ul>',
+        '<li>E — MIT, ETH *Z*</li>',
+        '</ul>',
+        '<p><strong>Contributors:</strong></p>',
+        '<ul>',
+        '<li>C [ORCID: https://orcid.org/2] [roles: chair]</li>',
+        '</ul>',
+        '<p><strong>Cited by:</strong> 3</p>',
+        '<h3>Next</h3>',
+      ].join('\n'),
+    );
+  });
+
+  it('keeps one person to a line for a work that deposits names alone beside one that does not', async () => {
+    const { text } = await search(
+      [MIXED, { DOI: '10.5555/names', author: [{ family: 'P' }, { family: 'Q' }] }],
+      { authorDetails: true },
+    );
+
+    expect(text).toContain('\n**Authors:**\n- P\n- Q\n');
+  });
+
+  it('reads as names alone on a page where nobody deposits more', async () => {
+    const records = [{ DOI: '10.5555/names', author: [{ family: 'P' }, { family: 'Q' }] }];
+    const without = await search(records, {});
+
+    expect(await search(records, { authorDetails: true })).toEqual(without);
+    expect(without.text).toContain('**Authors:** P, Q\n');
+  });
+
+  it('keeps the full count and the notice of a list cut at authorLimit', async () => {
+    const { structured, text } = await search([MIXED], { authorDetails: true, authorLimit: 1 });
+    const off = await search([MIXED], { authorLimit: 1 });
+
+    expect(structured.works[0]).toMatchObject({
+      authorCount: 3,
+      authors: [{ orcid: 'https://orcid.org/1' }],
+      editorCount: 1,
+      contributorCount: 1,
+    });
+    expect(structured).toMatchObject({ truncated: true, cap: 1, notice: off.structured.notice });
+    expect(structured.notice).toMatch(/^Author lists were capped at 1 per work/);
+    expect(text).toContain(
+      '**Authors:** showing 1 of 3; call crossref_get_work with doi 10.5555/mixed to page the rest\n- A One [ORCID: https://orcid.org/1]\n\n**Editors:**\n',
+    );
+  });
+});
+
 /** The times crossref_search_works sorts and filters on, over a captured record. */
 describe('crossref_search_works created and deposited', () => {
   const NUMPY_RECORD = captured('10.1038_s41586-020-2649-2.json');
@@ -1657,14 +2074,15 @@ it('fails a 1000-row author page Crossref refuses as too large with the advice t
 });
 
 /**
- * The path and query 0.6.0 sent for the same input, whose default selection had four names fewer.
- * Crossref limits a request's length, so a longer one refuses a filter that fit.
+ * What the default selection leaves a filter of the ~8,000 characters Crossref takes. The input
+ * promises 70 DOIs of the long `10.1002/(sici)…` form: the 70 longest found made a request of
+ * 7,098 characters on 2026-12-29, this share included.
  */
 it.each<[number, Record<string, unknown>]>([
-  [292, {}],
-  [307, { query: 'graphene' }],
-  [327, { query: 'graphene', cursor: '*' }],
-  [322, { filter: { type: 'journal-article' } }],
+  [302, {}],
+  [317, { query: 'graphene' }],
+  [337, { query: 'graphene', cursor: '*' }],
+  [332, { filter: { type: 'journal-article' } }],
 ])('asks for the default selection in at most %i characters for %j', async (limit, input) => {
   http.route({ match: WORKS, respond: () => workList([NUMPY]) });
 
@@ -1754,7 +2172,8 @@ const FIXTURES = new URL('../fixtures/works/', import.meta.url);
 /**
  * Every captured full work record, plus two whose only date sits in a fallback source — no real
  * record lacks `published`, so without them nothing would show the fallbacks are read. Each
- * carries a `score`, as a search page's records do and a single-record fetch's do not.
+ * carries a `score`, as a search page's records do and a single-record fetch's do not, and lacks
+ * any key a single-record fetch sends as `null`, as a search page's records do.
  */
 const RECORDS: Record<string, unknown>[] = [
   ...readdirSync(FIXTURES)
@@ -1778,7 +2197,10 @@ const RECORDS: Record<string, unknown>[] = [
     type: 'journal-article',
     'published-online': { 'date-parts': [[2021, 3]] },
   },
-].map((record, i) => ({ ...record, score: 40 - i }));
+].map((record, i) => ({
+  ...Object.fromEntries(Object.entries(record).filter(([, value]) => value !== null)),
+  score: 40 - i,
+}));
 
 /** Whether a request is to this path on the configured Crossref host. */
 function crossrefPath(path: string): (request: Request) => boolean {

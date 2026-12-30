@@ -13,6 +13,7 @@ import {
   hasApostrophe,
   hasLetterOrDigit,
   JOURNAL_SPELLING,
+  MEMBER_SPELLING,
   nameKey,
   otherApostrophes,
   respellings,
@@ -21,6 +22,7 @@ import { expectLinearScaling, repeatTo } from '../../helpers/scaling.js';
 
 const journal = (query: string) => respellings(query, JOURNAL_SPELLING);
 const funder = (query: string) => respellings(query, FUNDER_SPELLING);
+const member = (query: string) => respellings(query, MEMBER_SPELLING);
 
 /** `Women's Health` as each route's records hold it, commonest first. */
 const CURLY = 'Women\u2019s Health';
@@ -210,6 +212,28 @@ describe('respellings', () => {
       'US Fish Wildlife Service',
       'U.S. Fish Wildlife Service',
     ]);
+  });
+
+  /** `Duncker & Humblot GmbH` is found by neither its `&` nor an "and". */
+  it('leaves "and" out of a member name alone', () => {
+    expect(member('Duncker and Humblot')).toEqual(['Duncker Humblot']);
+    expect(member('Duncker AND Humblot')).toEqual(['Duncker Humblot']);
+    expect(member('And Press')).toEqual([]);
+    expect(member('Duncker und Humblot')).toEqual(['Duncker Humblot']);
+    expect(journal('Soil Science and Plant Nutrition')).toEqual([]);
+    expect(funder('Bill and Melinda Gates Foundation')).toEqual([]);
+  });
+
+  it('leaves the initials out of a member name once joining them fails', () => {
+    expect(member('U.S. Fish and Wildlife Service')).toEqual([
+      'US Fish Wildlife Service',
+      'Fish Wildlife Service',
+    ]);
+    expect(member('A.N.Severtsov Institute')).toEqual([
+      'AN Severtsov Institute',
+      'Severtsov Institute',
+    ]);
+    expect(member('S.A.')).toEqual(['SA']);
   });
 
   it('sends no more than four, the apostrophes ahead of the initials', () => {

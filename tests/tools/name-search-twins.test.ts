@@ -270,8 +270,10 @@ describe.each(TOOLS)('$name works pages read by offset', (tool) => {
 
   it('names the cursor walk, and no offset walk, as the whole list', () => {
     const { input, enrichment, description } = tool.definition;
+    expect(description).toContain(
+      'can repeat or skip works; works_cursor="*" reads the whole list',
+    );
     for (const text of [
-      description,
       input.shape.works_offset.description,
       enrichment?.nextWorksOffset?.description,
     ]) {

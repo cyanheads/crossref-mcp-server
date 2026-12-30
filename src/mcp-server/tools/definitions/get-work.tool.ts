@@ -8,13 +8,13 @@
  * Each group of deposited fields — titles, contributors, dates, locators, funding, updates,
  * relations, assertions, grants, reviews — has its schema, projection, and lines in a `work-*`
  * module one directory up; the order a record is laid out in, the paging, and the notice are here.
- * Editors, translators, update links, related identifiers, clinical trial numbers, and Crossmark
- * assertions are returned whole: none approaches the author tail, and each is relayed entry for
- * entry as deposited. Update links also feed the notice, which shares its one string with the
- * author-paging guidance.
+ * Editors, translators, other contributors, update links, related identifiers, clinical trial
+ * numbers, and Crossmark assertions are returned whole: none approaches the author tail, and each is
+ * relayed entry for entry as deposited, less the contributor entries that hold nobody. Update links
+ * also feed the notice, which shares its one string with the author-paging guidance.
  * A posted-content preprint costs a second request, for the works whose records name it in
- * has-preprint (publishedVersions). A failed lookup leaves the record whole and says so in the
- * notice; only a rate limit or the caller's cancellation fails the call.
+ * has-preprint (publishedVersions). A failed lookup, a rate limit included, leaves the record whole
+ * and says so in the notice; only the caller's cancellation fails the call.
  * @module mcp-server/tools/definitions/get-work.tool
  */
 
@@ -35,6 +35,7 @@ import {
   pageSizeSchema,
 } from '@/mcp-server/tools/page-size.js';
 import { notFoundDetail } from '@/mcp-server/tools/registration-agency.js';
+import { addRetractionReasons, SUPPLIES_REASONS } from '@/mcp-server/tools/retraction-reasons.js';
 import { abstractFields, projectAbstract } from '@/mcp-server/tools/work-abstract.js';
 import {
   assertionFields,
@@ -68,6 +69,17 @@ import {
   projectEvent,
 } from '@/mcp-server/tools/work-dates.js';
 import {
+  descriptionFields,
+  descriptionSection,
+  projectDescription,
+  projectStandardsBody,
+  projectVersion,
+  standardsBodyFields,
+  standardsBodyLine,
+  versionFields,
+  versionLine,
+} from '@/mcp-server/tools/work-description-version-standards.js';
+import {
   FunderSchema,
   funderSection,
   LicenseSchema,
@@ -97,6 +109,7 @@ import {
 } from '@/mcp-server/tools/work-published-versions.js';
 import { groupRelations, RelationSchema, relationLine } from '@/mcp-server/tools/work-relations.js';
 import {
+  containerNames,
   furtherTitleLines,
   projectContainerTitles,
   projectSubtitle,
@@ -123,7 +136,7 @@ import { UPSTREAM_ERROR_CONTRACT } from '@/services/crossref/upstream-errors.js'
 export const getWorkTool = tool('crossref_get_work', {
   title: 'Get Work by DOI',
   description:
-    'Resolves a DOI to its full Crossref metadata record: title and original title (titles and subtitles list every one when the work deposits several, usually one per language), authors, editors, translators, affiliations, abstract (when deposited), journal or container with the volume, issue, pages, and article number that locate the work in it, ISSNs and ISBNs, edition number, publisher and its location, publication date, when the DOI was registered (created) and its metadata last deposited (deposited), type, license, full-text links, and funder acknowledgements. Where the record deposits them it also carries the conference event of a proceedings paper (event), the approval date that dissertations and most standards deposit in place of a publication date (approved, never read into published), the institutions a record names (the awarding institution of a thesis, the server of a preprint, the laboratories behind a report) and the degree of a thesis, and the subtype and group title of posted content such as a preprint. The author list is paged: authorCount is the full deposited total, offset and limit select the page (25 authors by default), and when authors remain the response carries a nextOffset to pass back as offset — large-collaboration papers deposit thousands. A grant, which deposits no title or abstract, carries its award number (award), award start, and projects: titles, descriptions, lead and co-lead investigators, investigators, amounts, dates, and funding, each funder with its Funder Registry DOI or ROR. Its investigators are paged by offset and limit the way authors are, across its projects in deposited order, with investigatorCount the full total; lead and co-lead investigators come back whole. A peer review carries review — its stage, type, running number, revision round, recommendation, competing-interest statement, and language, where deposited. Post-publication updates are relayed as Crossref records them: updatedBy names each correction, retraction, expression of concern, or new version issued against this work, with its notice DOI and whether the publisher or Retraction Watch recorded it, and updateTo names the works this record is itself a notice for. An absent updatedBy does not mean the work was never updated — coverage depends on those deposits. relations lists related identifiers, such as a preprint and its published version, grouped by relation type; only the Crossref-registered DOIs among them resolve through crossref_get_work. The record of a preprint can leave out its published version, so a posted-content record of subtype preprint also carries publishedVersions: the works whose own records name it in has-preprint, each with its DOI, type, and titles. clinicalTrialNumbers lists the trial registrations the work names, each with its registry where deposited, and assertions the Crossmark entries its publisher attaches — received, revised, and accepted dates, ethics and competing-interest statements, peer-review details — both returned whole in deposited order; an absent clinicalTrialNumbers does not mean the work reports no trial. memberId is the Crossref member that holds the DOI now — pass it to crossref_get_member for the publisher record and its deposit coverage; the prefix of the DOI names the member that registered the prefix, which for a transferred title is a former publisher. Outgoing references are reported as a count in referencesCount; the reference entries themselves come from crossref_get_references. The isReferencedByCount field reports the total incoming citation count from Crossref; the citing works themselves are not available through Crossref — use OpenAlex for citation graphs.',
+    'Resolves a DOI to its full Crossref record: titles, authors with ORCIDs and affiliations, editors, reviewers and thesis chairs (contributors), abstract or a dataset’s description, journal or book with volume, issue, and pages, dates, type, publisher, licenses, full-text links, funders, and related identifiers, each where the publisher deposited it. Also covers grants (award, projects, investigators), peer reviews, theses, and conference papers. updatedBy names each retraction, correction, or other update Crossref records against the work; an absent one does not prove there was none, since coverage depends on deposits. For a preprint, publishedVersions names the articles whose records link to it, even when its own record does not. Authors, and a grant’s investigators, are paged 25 at a time by offset and limit. memberId is the publisher holding the DOI now, which crossref_get_member describes. References come back as a count only: crossref_get_references returns the entries. isReferencedByCount counts citing works, which Crossref does not list (use OpenAlex). To read up to 100 known DOIs at once, use the doi filter of crossref_search_works with rows set to their number.',
   annotations: { readOnlyHint: true, idempotentHint: true },
 
   input: z.object({
@@ -166,11 +179,12 @@ export const getWorkTool = tool('crossref_get_work', {
       .describe(
         'Kind of posted content as deposited, e.g. preprint or other. Omitted when the record deposits none.',
       ),
+    ...versionFields,
     authors: z
       .array(ContributorSchema)
       .optional()
       .describe(
-        'Page of the author and contributor list, bounded by limit. Omitted when the record deposits no author field at all.',
+        'Page of the author list, bounded by limit. Omitted when the record deposits no author field at all.',
       ),
     authorCount: z
       .number()
@@ -196,6 +210,7 @@ export const getWorkTool = tool('crossref_get_work', {
       ),
     ...publishedVersionFields,
     ...abstractFields,
+    ...descriptionFields,
     isReferencedByCount: z
       .number()
       .optional()
@@ -238,6 +253,7 @@ export const getWorkTool = tool('crossref_get_work', {
         'Edition as deposited: free text, usually a number such as "2", sometimes words such as "PRIMERA EDICIÓN". Omitted when the record deposits none.',
       ),
     publisher: z.string().optional().describe('Publisher name'),
+    ...standardsBodyFields,
     publisherLocation: z
       .string()
       .optional()
@@ -296,7 +312,7 @@ export const getWorkTool = tool('crossref_get_work', {
       .string()
       .optional()
       .describe(
-        `${RESPELLED_DOI_NOTICE_TEXT} Then, when the requested DOI is aliased to a prime DOI in Crossref, that alias redirect. Then, when updatedBy is present, the update types Crossref records for this work with the source of each, and where the notice is read. Then, on a posted-content preprint, that the published-version lookup failed and publishedVersions is omitted, that more than ${PUBLISHED_VERSION_ROWS} works name the preprint (with the total and the crossref_search_works filter), or that no published version matched the searched spelling(s) under Crossref's case-sensitive relation.object filter. ${isClampLimitsEnabled() ? 'Then, when limit was above its per-call cap, the value requested and the cap applied. ' : ''}Then which authors — on a grant, which investigators — this page covers and the offset that reaches the next ones, or an explanation when the requested offset is past the end of the list. All share this one string when more than one applies. Absent when the page holds the whole list, the DOI was found as given and is no alias, no update is recorded, any published-version lookup returned at least one work within the cap${isClampLimitsEnabled() ? ', and limit was within its cap' : ''}.`,
+        `${RESPELLED_DOI_NOTICE_TEXT} Then, when the requested DOI is aliased to a prime DOI in Crossref, that alias redirect. Then, when updatedBy is present, the update types Crossref records for this work with the source of each, and where the notice is read.${SUPPLIES_REASONS ? ' Then where the reasons on retraction-watch entries of updatedBy and updateTo come from and when they were read, why an entry carries none, and any record Retraction Watch files as something other than the type of its entry, such as a reinstatement.' : ''} Then, on a posted-content preprint, that the published-version lookup failed and publishedVersions is omitted, that more than ${PUBLISHED_VERSION_ROWS} works name the preprint (with the total and the crossref_search_works filter), or that no published version matched the searched spelling(s) under Crossref's case-sensitive relation.object filter. ${isClampLimitsEnabled() ? 'Then, when limit was above its per-call cap, the value requested and the cap applied. ' : ''}Then which authors — on a grant, which investigators — this page covers and the offset that reaches the next ones, or an explanation when the requested offset is past the end of the list. All share this one string when more than one applies. Absent when the page holds the whole list, the DOI was found as given and is no alias, no update is recorded${SUPPLIES_REASONS ? ' in updatedBy or updateTo' : ''}, any published-version lookup returned at least one work within the cap${isClampLimitsEnabled() ? ', and limit was within its cap' : ''}.`,
       ),
   },
 
@@ -379,7 +395,7 @@ export const getWorkTool = tool('crossref_get_work', {
     const authorTotal = raw.author?.length ?? 0;
     const authorPage = raw.author
       ?.slice(input.offset, input.offset + limit)
-      .map(normalizeContributor);
+      .map((author) => normalizeContributor(author, 'author'));
     const grant = projectGrant(raw, { offset: input.offset, limit });
     /**
      * Every list offset and limit page: the author list, and on a grant the investigators of all
@@ -419,6 +435,7 @@ export const getWorkTool = tool('crossref_get_work', {
       notices.push(`Crossref has aliased ${resolvedDoi} to ${raw.DOI}; this is that DOI's record.`);
     }
     if (updates.updatedBy) notices.push(updateNotice(updates.updatedBy, raw.DOI));
+    notices.push(...(await addRetractionReasons([updates], ctx)));
     const lookupNotice =
       publishedLookup && publishedVersionsNotice(publishedLookup, publishedSpellings);
     if (lookupNotice) notices.push(lookupNotice);
@@ -452,6 +469,7 @@ export const getWorkTool = tool('crossref_get_work', {
       ...(subtitle !== undefined && { subtitle }),
       ...(raw.type != null && { type: raw.type }),
       ...(raw.subtype !== undefined && { subtype: raw.subtype }),
+      ...projectVersion(raw),
       ...updates,
       ...(relations.length > 0 && { relations }),
       ...projectPublishedVersions(publishedLookup),
@@ -466,6 +484,7 @@ export const getWorkTool = tool('crossref_get_work', {
       ...(grant.investigatorPage && { offset: input.offset }),
       ...projectReview(raw),
       ...projectAbstract(raw),
+      ...projectDescription(raw),
       ...(raw['is-referenced-by-count'] !== undefined && {
         isReferencedByCount: raw['is-referenced-by-count'],
       }),
@@ -481,6 +500,7 @@ export const getWorkTool = tool('crossref_get_work', {
       // Relayed as typed, so only a blank one is judged.
       ...(raw['edition-number']?.trim() && { editionNumber: raw['edition-number'] }),
       ...(publisher !== undefined && { publisher }),
+      ...projectStandardsBody(raw),
       ...(publisherLocation !== undefined && { publisherLocation }),
       ...(memberId !== undefined && { memberId }),
       ...projectInstitutions(raw),
@@ -511,22 +531,20 @@ export const getWorkTool = tool('crossref_get_work', {
     const subtype = result.subtype !== undefined ? ` | **Subtype:** ${mdText(result.subtype)}` : '';
     lines.push(`**DOI:** ${result.doi}${type}${subtype}`);
     if (result.aliases?.length) lines.push(`**Aliases:** ${result.aliases.join(', ')}`);
+    const version = versionLine(result);
+    if (version) lines.push(version);
     lines.push(...grantLines(result), ...reviewLines(result));
     if (result.editionNumber !== undefined)
       lines.push(`**Edition:** ${mdText(result.editionNumber)}`);
     if (result.publisher) lines.push(`**Publisher:** ${mdText(result.publisher)}`);
+    const standardsBody = standardsBodyLine(result);
+    if (standardsBody) lines.push(standardsBody);
     if (result.publisherLocation)
       lines.push(`**Publisher location:** ${mdText(result.publisherLocation)}`);
     if (result.memberId !== undefined) lines.push(`**Member ID:** ${result.memberId}`);
     if (result.institutions) lines.push(...result.institutions.map(institutionLine));
     if (result.degree) lines.push(`**Degree:** ${result.degree.map(mdText).join(', ')}`);
-    const containers = result.containerTitles?.length
-      ? result.containerTitle && !result.containerTitles.includes(result.containerTitle)
-        ? [result.containerTitle, ...result.containerTitles]
-        : result.containerTitles
-      : result.containerTitle
-        ? [result.containerTitle]
-        : [];
+    const containers = containerNames(result);
     if (containers.length)
       lines.push(`**Journal/Container:** ${containers.map(mdText).join(' | ')}`);
     if (result.groupTitle !== undefined) lines.push(`**Group:** ${mdText(result.groupTitle)}`);
@@ -551,7 +569,7 @@ export const getWorkTool = tool('crossref_get_work', {
       lines.push(`**References:** ${result.referencesCount}`);
 
     /**
-     * Update links, relations, published versions, editors, and translators render ahead of the
+     * Update links, relations, published versions, and everyone but the authors render ahead of the
      * author page, which can run to thousands of lines: a retraction has to be visible before it,
      * not after. A grant's projects follow them, each ending on its own investigator page. Each
      * section is a list of its own, opened and closed by a blank line so a CommonMark reader never
@@ -582,11 +600,13 @@ export const getWorkTool = tool('crossref_get_work', {
      */
     lines.push('', '**Abstract:**');
     /**
-     * The one line on this server's whole Markdown surface that puts a deposited value at
-     * column zero, where a leading `#`, `>`, `-`, or `19.` opens a block and the marker is
-     * consumed rather than shown.
+     * The abstract and the description are the only deposited values on this server's whole
+     * Markdown surface that open a line, where a leading `#`, `>`, `-`, or `19.` opens a block and
+     * the marker is consumed rather than shown.
      */
     lines.push(result.abstract ? mdTextAtLineStart(result.abstract) : '*Not deposited*');
+    const description = descriptionSection(result);
+    if (description) lines.push('', ...description);
 
     /** The assertions sit between the funders and the licenses, as they always have. */
     const funders = funderSection(result);

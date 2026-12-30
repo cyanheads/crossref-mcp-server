@@ -59,6 +59,7 @@ vi.mock('@/config/server-config.js', () => ({
     timeoutMs: 10_000,
     clampLimits: true,
     normalizeInputs: true,
+    retractionReasons: false,
   }),
 }));
 
@@ -94,6 +95,7 @@ function startWithConfig(overrides: {
     timeoutMs: overrides.timeoutMs ?? 10_000,
     clampLimits: true,
     normalizeInputs: true,
+    retractionReasons: false,
   });
   initCrossrefService();
 }
@@ -498,7 +500,7 @@ describe('crossref_format_citations', () => {
         expect(seenPaths).toEqual([
           '/works/10.2307%2F1164009/transform',
           '/works/10.3102/01623737004002141/transform',
-          '/works?rows=1&filter=doi%3A10.3102%2F01623737004002141&select=DOI,title,original-title,updated-by',
+          '/works?rows=1&filter=doi%3A10.3102%2F01623737004002141&select=DOI,title,original-title,container-title,editor,updated-by',
         ]);
         expect(seenAccepts.slice(0, 2)).toEqual(['application/x-bibtex', 'application/x-bibtex']);
         expect(result.structuredContent).toEqual({
@@ -1792,7 +1794,7 @@ describe('crossref_format_citations', () => {
       expect(sent).toBe(2);
       expect(errorOf(await pending)).toMatchObject({
         code: JsonRpcErrorCode.RateLimited,
-        data: { reason: 'rate_limited', retryAfter: '3' },
+        data: { reason: 'rate_limited', retryAfter: 3 },
       });
       expect(vi.getTimerCount()).toBe(0);
     });

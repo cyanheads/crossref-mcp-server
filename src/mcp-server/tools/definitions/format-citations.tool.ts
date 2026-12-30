@@ -20,6 +20,7 @@ import {
 } from '@/mcp-server/tools/doi-input.js';
 import { LINE_ENDING, mdText, mdTextAtLineStart } from '@/mcp-server/tools/markdown-text.js';
 import { clampPageSize, isClampLimitsEnabled } from '@/mcp-server/tools/page-size.js';
+import { addRetractionReasons, SUPPLIES_REASONS } from '@/mcp-server/tools/retraction-reasons.js';
 import { projectUpdates, updateFields, updateSections } from '@/mcp-server/tools/work-updates.js';
 import {
   type CitationBatch,
@@ -256,7 +257,7 @@ export const formatCitationsTool = tool('crossref_format_citations', {
       .string()
       .optional()
       .describe(
-        `Each cited work Crossref records a retraction, partial retraction, withdrawal, removal, or expression of concern against, with the update types recorded for it; then the cited works the check for updates did not cover, or that it did not run. Then, when no title could be read to tell a style's number from a title starting with 1, that the citations were not numbered.${clampLimits ? ' Then, when DOIs remain, how many were processed and how many are in remainingDois.' : ''} ${RESPELLED_DOI_NOTICE_TEXT} Then how many duplicate DOIs were removed, and any style value ignored because format is "bibtex" or "ris". All share this one string when more than one applies. Absent when none does.`,
+        `Each cited work Crossref records a retraction, partial retraction, withdrawal, removal, or expression of concern against, with the update types recorded for it; then the cited works the check for updates did not cover, or that it did not run.${SUPPLIES_REASONS ? ' Then where the reasons on retraction-watch entries come from and when they were read, why an entry carries none, and any record Retraction Watch files as something other than the type of its entry, such as a reinstatement.' : ''} Then, when no title could be read to tell a style's number from a title starting with 1, that the citations were not numbered.${clampLimits ? ' Then, when DOIs remain, how many were processed and how many are in remainingDois.' : ''} ${RESPELLED_DOI_NOTICE_TEXT} Then how many duplicate DOIs were removed, and any style value ignored because format is "bibtex" or "ris". All share this one string when more than one applies. Absent when none does.`,
       ),
   },
 
@@ -293,7 +294,9 @@ export const formatCitationsTool = tool('crossref_format_citations', {
       ctx,
     );
 
-    const notices = updateNotices(batch);
+    const results = batch.results.map(projectResult);
+    const formatted = results.filter((item) => item.status === 'ok');
+    const notices = [...updateNotices(batch), ...(await addRetractionReasons(formatted, ctx))];
     if (batch.numbering === 'undecided') notices.push(NUMBERS_NOT_SET);
     if (remainingDois.length > 0) {
       notices.push(
@@ -322,7 +325,7 @@ export const formatCitationsTool = tool('crossref_format_citations', {
     return {
       format: input.format,
       ...(style !== undefined && { style }),
-      results: batch.results.map(projectResult),
+      results,
       ...(remainingDois.length > 0 && { remainingDois }),
     };
   },

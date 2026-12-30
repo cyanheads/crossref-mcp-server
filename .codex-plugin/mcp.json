@@ -5,6 +5,6 @@
     "env": {
       "MCP_TRANSPORT_TYPE": "stdio"
     },
-    "env_vars": ["CROSSREF_MAILTO"]
+    "env_vars": ["CROSSREF_MAILTO", "CROSSREF_RETRACTION_REASONS"]
   }
 }

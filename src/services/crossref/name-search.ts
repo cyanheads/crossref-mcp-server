@@ -1,6 +1,6 @@
 /**
- * @fileoverview The `/journals` and `/funders` name searches, and the single-record lookups the
- * same two routes answer by ISSN or funder ID. A name search sends the query as typed. When that
+ * @fileoverview The `/journals`, `/funders`, and `/members` name searches, and the single-record
+ * lookups the first two answer by ISSN or funder ID. A name search sends the query as typed. When that
  * matches nothing it tries the respellings of `name-query.ts`, and the first query to match
  * answers. What the answer leaves out — the exact name further down its list, and the records
  * that spell the name's apostrophe another way — is read by `name-checks.ts`. Every request after
@@ -11,9 +11,15 @@
 import type { Context } from '@cyanheads/mcp-ts-core';
 import { bestEffort, type CrossrefClient, type RequestScope } from './crossref-client.js';
 import { checkNames, NAME_READ_ROWS, type NameChecks } from './name-checks.js';
-import { FUNDER_SPELLING, JOURNAL_SPELLING, type NameSpelling, respellings } from './name-query.js';
-import { funderEntry, journalEntry, type NameEntry } from './name-records.js';
-import type { CrossrefSingleMessage, RawCrossrefFunder, RawCrossrefJournal } from './types.js';
+import {
+  FUNDER_SPELLING,
+  JOURNAL_SPELLING,
+  MEMBER_SPELLING,
+  type NameSpelling,
+  respellings,
+} from './name-query.js';
+import { funderEntry, journalEntry, memberEntry, type NameEntry } from './name-records.js';
+import type { RawCrossrefFunder, RawCrossrefJournal, RawCrossrefMember } from './types.js';
 
 /** The parameters of a name search. */
 export type NameSearchOptions = {
@@ -51,7 +57,7 @@ export type Respelling =
     };
 
 /**
- * Result of a journal/funder name search, carrying the upstream total so callers can page.
+ * Result of a name search, carrying the upstream total so callers can page.
  * `exact` is set only when the exact-match read ran and settled whether a match bears the name;
  * `spellings`, only when another spelling of the name can hold records the page's list does not.
  */
@@ -62,15 +68,16 @@ export type ListSearchResult<T> = NameChecks & {
   respelling?: Respelling;
 };
 
-/** One of the two name-search routes. */
+/** One of the three name-search routes. */
 type NameRoute = {
-  path: '/journals' | '/funders';
+  path: '/journals' | '/funders' | '/members';
   spelling: NameSpelling;
   entry(record: unknown): NameEntry;
 };
 
 const JOURNALS: NameRoute = { path: '/journals', spelling: JOURNAL_SPELLING, entry: journalEntry };
 const FUNDERS: NameRoute = { path: '/funders', spelling: FUNDER_SPELLING, entry: funderEntry };
+const MEMBERS: NameRoute = { path: '/members', spelling: MEMBER_SPELLING, entry: memberEntry };
 
 /**
  * Search journals by query, or fetch one by ISSN. The ISSN path is a single-record lookup,
@@ -83,12 +90,12 @@ export async function searchJournals(
   scope?: RequestScope,
 ): Promise<ListSearchResult<RawCrossrefJournal>> {
   if (opts.issn) {
-    const envelope = await client.request<CrossrefSingleMessage<RawCrossrefJournal>>(
+    const record = await client.requestRecord<RawCrossrefJournal>(
       `/journals/${encodeURIComponent(opts.issn)}`,
       ctx,
       scope,
     );
-    return { totalResults: 1, items: [envelope.message] };
+    return { totalResults: 1, items: [record] };
   }
   return searchByName(client, JOURNALS, opts, ctx, scope);
 }
@@ -104,14 +111,24 @@ export async function searchFunders(
   scope?: RequestScope,
 ): Promise<ListSearchResult<RawCrossrefFunder>> {
   if (opts.funderDoi) {
-    const envelope = await client.request<CrossrefSingleMessage<RawCrossrefFunder>>(
+    const record = await client.requestRecord<RawCrossrefFunder>(
       `/funders/${encodeURIComponent(opts.funderDoi)}`,
       ctx,
       scope,
     );
-    return { totalResults: 1, items: [envelope.message] };
+    return { totalResults: 1, items: [record] };
   }
   return searchByName(client, FUNDERS, opts, ctx, scope);
+}
+
+/** Search members by name. Each item is the whole record `/members/{id}` returns. */
+export function searchMembers(
+  client: CrossrefClient,
+  opts: NameSearchOptions,
+  ctx: Context,
+  scope?: RequestScope,
+): Promise<ListSearchResult<RawCrossrefMember>> {
+  return searchByName(client, MEMBERS, opts, ctx, scope);
 }
 
 /**

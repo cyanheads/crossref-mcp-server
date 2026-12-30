@@ -7,6 +7,7 @@
  */
 
 import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { allToolDefinitions } from '@/mcp-server/tools/definitions/index.js';
 
 const { createApp } = vi.hoisted(() => ({ createApp: vi.fn() }));
 
@@ -27,6 +28,12 @@ describe('server instructions', () => {
     expect(typeof instructions).toBe('string');
     expect(instructions).not.toContain('CROSSREF_MAILTO');
     expect(instructions).not.toMatch(/polite/i);
+  });
+
+  it('name every tool, the batch route for known DOIs, and the published skill', () => {
+    for (const { name } of allToolDefinitions) expect(instructions).toContain(`\`${name}\``);
+    expect(instructions).toContain('list them in the `doi` filter of `crossref_search_works`');
+    expect(instructions).toContain('skill://crossref-guide/SKILL.md');
   });
 
   it('name a cursor walk as the only complete read, and say what offset pages do', () => {

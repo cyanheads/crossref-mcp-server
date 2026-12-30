@@ -45,7 +45,7 @@ const JOURNALS = /^https:\/\/api\.crossref\.test\/journals(?:\?|$)/;
 const FUNDERS = /^https:\/\/api\.crossref\.test\/funders(?:\?|$)/;
 
 const WORK = { DOI: '10.5555/w1', type: 'journal-article', title: ['A work'] };
-const JOURNAL = { title: 'Nature', 'ISSN-L': '0028-0836', ISSN: ['0028-0836', '1476-4687'] };
+const JOURNAL = { title: 'Nature', ISSN: ['0028-0836', '1476-4687'] };
 const FUNDER = { id: '100010269', name: 'Wellcome Trust', 'replaced-by': [] };
 
 const http = createFetchMock();
@@ -135,6 +135,8 @@ describe('crossref_search_works blank query terms', () => {
     ['queryBibliographic', 'query.bibliographic'],
     ['queryTitle', 'query.title'],
     ['queryAuthor', 'query.author'],
+    ['queryContributor', 'query.contributor'],
+    ['queryAffiliation', 'query.affiliation'],
     ['queryContainerTitle', 'query.container-title'],
   ] as const;
 
@@ -202,6 +204,7 @@ describe('crossref_search_works form-blank payload', () => {
       query: '',
       queryTitle: '',
       queryAuthor: '',
+      queryContributor: '',
       queryContainerTitle: '',
       queryBibliographic: '',
       cursor: '',

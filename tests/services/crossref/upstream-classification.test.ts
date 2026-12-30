@@ -89,6 +89,7 @@ function startWithoutMailto(): void {
     timeoutMs: 10_000,
     clampLimits: true,
     normalizeInputs: true,
+    retractionReasons: false,
   });
   initCrossrefService();
 }
@@ -816,13 +817,13 @@ describe('recovery on both result surfaces', () => {
       expect(error.code).toBe(JsonRpcErrorCode.RateLimited);
       expect(error.data).toMatchObject({ reason: 'rate_limited', recovery: { hint } });
       expect(renderedText(textOf(result))).toContain(`\nRecovery: ${hint}\n`);
-      if (retryAfter === undefined) {
-        expect(error.data).not.toHaveProperty('retryAfter');
+      // Whole seconds. An empty header names no wait, so it reads as no header on both surfaces.
+      if (retryAfter) {
+        expect(error.data).toMatchObject({ retryAfter: 2 });
       } else {
-        expect(error.data).toMatchObject({ retryAfter });
+        expect(error.data).not.toHaveProperty('retryAfter');
+        expect(textOf(result)).not.toContain('Retry-After');
       }
-      // An empty header names no wait, so the text sends no caller looking for one.
-      if (!retryAfter) expect(textOf(result)).not.toContain('Retry-After');
       if (sendsMailto) expect(JSON.stringify(result)).not.toContain('CROSSREF_MAILTO');
       expect(http.calls).toHaveLength(TOTAL_ATTEMPTS);
     },
@@ -1113,7 +1114,7 @@ describe('the request deadline', () => {
     const error = errorOf(await call.result());
     expect(error).toMatchObject({
       code: JsonRpcErrorCode.RateLimited,
-      data: { reason: 'rate_limited', retryAfter: '5' },
+      data: { reason: 'rate_limited', retryAfter: 5 },
     });
     expect(http.calls).toHaveLength(TOTAL_ATTEMPTS);
   });
@@ -1131,7 +1132,7 @@ describe('the request deadline', () => {
     const result = await call.result();
     expect(errorOf(result)).toMatchObject({
       code: JsonRpcErrorCode.RateLimited,
-      data: { reason: 'rate_limited', retryAfter: '10' },
+      data: { reason: 'rate_limited', retryAfter: 10 },
     });
     expect(textOf(result)).toContain('Retry-After: 10');
     expect(http.calls).toHaveLength(3);
@@ -1176,7 +1177,7 @@ describe('the request deadline', () => {
     // the cut attempt — is what the caller hears, with its Retry-After on both surfaces.
     expect(errorOf(result)).toMatchObject({
       code: JsonRpcErrorCode.RateLimited,
-      data: { reason: 'rate_limited', retryAfter: '10' },
+      data: { reason: 'rate_limited', retryAfter: 10 },
     });
     expect(textOf(result)).toContain('Retry-After: 10');
     expect(http.calls).toHaveLength(3);
@@ -1257,7 +1258,7 @@ describe('the request deadline', () => {
     expect(call.settled).toBe(true);
     expect(errorOf(await call.result())).toMatchObject({
       code: JsonRpcErrorCode.RateLimited,
-      data: { reason: 'rate_limited', retryAfter: retryAt },
+      data: { reason: 'rate_limited', retryAfter: 25 },
     });
     expect(http.calls).toHaveLength(1);
   });
@@ -1271,7 +1272,7 @@ describe('the request deadline', () => {
         Response.json({
           status: 'ok',
           'message-type': 'journal',
-          message: { title: 'Nature', 'ISSN-L': '0028-0836', ISSN: ['0028-0836'] },
+          message: { title: 'Nature', ISSN: ['0028-0836'] },
         }),
       ),
     });
@@ -1288,7 +1289,7 @@ describe('the request deadline', () => {
     expect(call.settled).toBe(true);
     expect(errorOf(await call.result())).toMatchObject({
       code: JsonRpcErrorCode.RateLimited,
-      data: { reason: 'rate_limited', retryAfter: '24' },
+      data: { reason: 'rate_limited', retryAfter: 24 },
     });
     expect(http.calls).toHaveLength(4);
   });
@@ -1301,6 +1302,7 @@ describe('the request deadline', () => {
       timeoutMs: 40_000,
       clampLimits: true,
       normalizeInputs: true,
+      retractionReasons: false,
     });
     initCrossrefService();
     http.route({ match: WORKS_ROUTE, respond: hang });
@@ -1574,6 +1576,51 @@ describe('Crossref rejections of caller input', () => {
     expect(renderedText(textOf(result))).toContain(`Recovery: ${hint}\n`);
   });
 
+  /** The refusals a tool makes before any request, each sending the caller to a cursor walk. */
+  const CURSOR_RESTARTS = [
+    [searchWorksTool, 'cursor_offset_conflict', { query: 'x', cursor: '*', offset: 5 }],
+    [searchWorksTool, 'offset_too_large', { query: 'x', offset: 10_000 }],
+    [
+      searchJournalsTool,
+      'works_offset_too_large',
+      { issn: '0028-0836', include_works: true, works_offset: 10_000 },
+    ],
+    [
+      searchFundersTool,
+      'works_offset_too_large',
+      { funder_doi: '100000001', include_works: true, works_offset: 10_000 },
+    ],
+  ] as const;
+
+  it.each(
+    CURSOR_RESTARTS.map(([definition, reason, input]) => ({
+      tool: definition.name,
+      reason,
+      definition,
+      input,
+    })),
+  )('renders the "*" of $tool $reason as code', async ({ definition, reason, input }) => {
+    const result = await runToolContract(definition as typeof searchWorksTool, input as never);
+
+    const hint = declaredRecovery(definition, reason);
+    expect(errorOf(result).data).toMatchObject({ reason, recovery: { hint } });
+    expect(textOf(result)).toContain('cursor="`*`"');
+    expect(textOf(result)).not.toContain('\\*');
+    expect(renderedText(textOf(result))).toContain(`Recovery: ${hint}`);
+    expect(http.calls).toHaveLength(0);
+  });
+
+  it('covers every declared recovery that quotes the "*"', () => {
+    const quoting = allToolDefinitions.flatMap(({ name, errors }) =>
+      (errors as readonly ErrorContract[])
+        .filter(({ reason, recovery }) => recovery.includes('"*"') && reason !== 'invalid_cursor')
+        .map(({ reason }) => `${name} ${reason}`),
+    );
+    expect(quoting.sort()).toEqual(
+      CURSOR_RESTARTS.map(([definition, reason]) => `${definition.name} ${reason}`).sort(),
+    );
+  });
+
   it.each([
     [
       'crossref_search_journals',
@@ -1588,7 +1635,7 @@ describe('Crossref rejections of caller input', () => {
         );
       },
       /\/journals\/0028-0836(?:\?|$)/,
-      { title: 'Nature', 'ISSN-L': '0028-0836', ISSN: ['0028-0836'] },
+      { title: 'Nature', ISSN: ['0028-0836'] },
     ],
     [
       'crossref_search_funders',
@@ -2073,7 +2120,7 @@ describe('a page too large for Crossref to assemble', () => {
   }
 
   const RECOVERY =
-    'Halve rows until the page is served, or pass fields without author and editor — an omitted fields selects both, and contributor lists are what fill a page this large. Trimming rows by a few can be refused again, and reissuing the same call always is.';
+    'Halve rows until the page is served, or pass fields without author, editor, contributor, and chair — an omitted fields selects all four, and lists of people are what fill a page this large. Trimming rows by a few can be refused again, and reissuing the same call always is.';
   const WITH_SIZES =
     "Crossref could not serve this page (HTTP 500): it reported the page's content at 107929917 bytes, over its 104857600-byte buffer limit.";
   const WITHOUT_SIZES =
@@ -2461,6 +2508,7 @@ describe('a page too large for Crossref to assemble', () => {
         timeoutMs: 1_000,
         clampLimits: true,
         normalizeInputs: true,
+        retractionReasons: false,
       });
       initCrossrefService();
       serveStalled500();
@@ -2588,8 +2636,15 @@ describe('upstream error contract', () => {
       'Do not repeat the call unchanged — the same request returns the same body. Request less (fewer rows, fewer fields, or no facets) so a different response is served, or report the query that reproduces it.',
     );
     expect(REQUEST_TIMEOUT.recovery).toBe(
-      'Ask for less work per call — lower rows, name fewer fields, or split a broad query — or raise CROSSREF_TIMEOUT_MS on the server, then retry.',
+      'On a search, ask for less per call: lower rows, name fewer fields, or narrow the query. A lookup of one record has nothing to lower, so send it again in a minute.',
     );
+  });
+
+  /** A caller cannot set an environment variable, so only the operator's own 429 sentence names one. */
+  it('sends no caller to a server setting', () => {
+    for (const { reason, recovery } of ENTRIES) {
+      expect(recovery, reason).not.toContain('CROSSREF_');
+    }
   });
 
   it('is declared on every tool, since every tool reaches Crossref through the service', () => {

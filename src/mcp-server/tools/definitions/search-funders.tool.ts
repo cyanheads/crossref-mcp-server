@@ -63,18 +63,19 @@ import {
 } from '@/services/crossref/paging.js';
 import type { RawCrossrefFunder } from '@/services/crossref/types.js';
 import {
+  CURSOR_START,
   INVALID_CURSOR,
   INVALID_PARAMETER,
   REQUEST_TOO_LONG,
   UPSTREAM_ERROR_CONTRACT,
 } from '@/services/crossref/upstream-errors.js';
 
-/** The works every funder count and the funded-works list cover, and the route to the rest. */
+/**
+ * The works every funder count and the funded-works list cover, and the route to the rest. Said on
+ * `include_works`, which asks for the list, and `worksCount`, which the other counts refer to.
+ */
 const ROR_SCOPE =
   'Covers works that name the funder by Funder Registry ID; one that names it only by ROR is not included. crossref_search_works finds those with filter {"ror-id": "<ROR>"}, taking the ROR that crossref_get_work returns in funders[].ror, but that filter also matches author affiliations, so its total is not a funding count.';
-
-const ROR_NARROWING =
-  'Adding "has-funder-ror-id": "true" narrows that filter without separating the two.';
 
 const FunderSchema = z
   .object({
@@ -98,7 +99,7 @@ const FunderSchema = z
       .number()
       .optional()
       .describe(
-        `The Funder Registry record's work count across this funder and its registry descendants, less grant records: the funded-works list's total (fundedWorksTotal, with include_works) minus the grant records that list counts. ${ROR_SCOPE} Returned on a funder_doi lookup; name-query rows omit it.`,
+        "The Funder Registry record's work count across this funder and its registry descendants, less grant records: the funded-works list's total (fundedWorksTotal, with include_works) minus the grant records that list counts. Reads registry IDs alone, as worksCount does. Returned on a funder_doi lookup; name-query rows omit it.",
       ),
     replacedBy: z
       .array(z.string())
@@ -124,7 +125,7 @@ const FunderSchema = z
 export const searchFundersTool = tool('crossref_search_funders', {
   title: 'Search Funders',
   description:
-    'Finds funders registered in the Crossref Funder Registry by name or funder DOI. Provide funder_doi for an exact single-funder lookup — the full DOI ("10.13039/100000001"), with or without a doi: or https://doi.org/ prefix, or the bare registry ID ("100000001") — or query for name-based search. Name-query results page with offset — the nextOffset enrichment carries the value for the following page, up to offset + rows = 100000. Set include_works to true to also return a page of the most recent works funded by the matched funder; that list pages two ways, in two orders. works_offset is the simple one: newest published first, capped ten times lower at works_offset + rows = 10000, and its pages can repeat or skip works that share a publication date. works_cursor has no ceiling and reaches the whole funded-works list without repeats, newest registered first — ordered by the date each DOI was registered with Crossref: pass works_cursor="*" on the first call, then chain the nextWorksCursor token from each response. The two cannot be combined, and a cursor walk always starts at the most recently registered work — it cannot resume from an offset. This list also counts works funded by the funder\'s registry descendants, which a crossref_search_works filter on {"funder": "10.13039/<id>"} does not; a funder_doi lookup returns those descendants\' registry IDs as descendants, and the funder\'s own ID OR\'d with each of them in the funder filter ({"funder": "<id>,funder:<descendant>,…"}) counts the same scope with date, type, or other filters. Both it and that filter count the grant DOIs a funder registers as funded works. Returns funder name, registry ID, country, and alternate names, plus, on a funder_doi lookup, the Funder Registry\'s own work count for the ID and the same with its descendants (descendantWorksCount), both less grant records. The Funder Registry supersedes entries, and a deprecated one answers to the same names as its successor while carrying only a fraction of its works: such a record carries replacedBy with the superseding registry ID and the response carries a notice naming it. The replacement is never followed automatically — re-run with funder_doi set to that ID to get the current entry.',
+    'Finds funders in the Crossref Funder Registry by funder_doi (one exact funder, "100000001" or "10.13039/100000001") or by words in the name (query). Returns name, registry ID, country, and alternate names; a funder_doi lookup adds work counts, grants left out, and the IDs of the funders under it (descendants). include_works adds a page of funded works and needs a single match. works_offset pages it newest published first, stops at 10,000, and can repeat or skip works; works_cursor="*" reads the whole list, newest registered first, by chaining nextWorksCursor. The list counts works funded by descendants, which a crossref_search_works funder filter counts only when given their IDs; both count grants. A retired entry carries only part of its successor\'s works: pass its replacedBy ID as funder_doi.',
   annotations: { readOnlyHint: true, openWorldHint: true },
 
   errors: [
@@ -189,7 +190,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
       .boolean()
       .default(false)
       .describe(
-        `When true, also return a page of works funded by the matched funder. Requires an unambiguous funder — pass funder_doi when a name query matches more than one, or one with a different name while another apostrophe spelling matches others. ${ROR_SCOPE} ${ROR_NARROWING}`,
+        `When true, also return a page of works funded by the matched funder. Requires an unambiguous funder — pass funder_doi when a name query matches more than one, or one with a different name while another apostrophe spelling matches others. ${ROR_SCOPE}`,
       ),
     rows: pageSizeSchema(1, ROWS_CEILING, 10).describe(
       isClampLimitsEnabled()
@@ -229,7 +230,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
       .array(WorksListRowSchema)
       .optional()
       .describe(
-        `Page of works funded by the matched funder, newest first — by publication date on an offset page, by Crossref registration date on a works_cursor page. ${ROR_SCOPE} Only present when include_works is true.`,
+        'Page of works funded by the matched funder, newest first — by publication date on an offset page, by Crossref registration date on a works_cursor page. Only present when include_works is true.',
       ),
   }),
 
@@ -246,7 +247,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
       .number()
       .optional()
       .describe(
-        `Total of the matched funder's funded-works list when include_works is true: works funded by it or its registry descendants, grant records included — every grant DOI the funder and its descendants register counts as a funded work. A funder_doi lookup's descendantWorksCount is this total less those grant records. To count that scope without grants under other filters, OR the funder's ID with its descendants in a crossref_search_works funder filter with rows: 0, then subtract from totalResults the Grant count of facets {"type-name": "*"} or the totalResults of the same call with "type": "grant" added to the filter. ${ROR_SCOPE} ${ROR_NARROWING}`,
+        `Total of the matched funder's funded-works list when include_works is true: works funded by it or its registry descendants, grant records included — every grant DOI the funder and its descendants register counts as a funded work. A funder_doi lookup's descendantWorksCount is this total less those grant records. To count that scope without grants under other filters, OR the funder's ID with its descendants in a crossref_search_works funder filter with rows: 0, then subtract from totalResults the Grant count of facets {"type-name": "*"} or the totalResults of the same call with "type": "grant" added to the filter. Reads registry IDs alone, as worksCount does.`,
       ),
     nextWorksOffset: z
       .number()
@@ -360,6 +361,7 @@ export const searchFundersTool = tool('crossref_search_funders', {
         'works_offset_too_large',
         `works_offset ${input.works_offset} is at or past the ${WORKS_OFFSET_CAP}-record ceiling Crossref puts on works_offset + rows on a funded-works list, so no works page starts there.`,
         { worksOffset: input.works_offset, cap: WORKS_OFFSET_CAP },
+        CURSOR_START,
       );
     }
     const usesRows = !funderDoi || input.include_works;

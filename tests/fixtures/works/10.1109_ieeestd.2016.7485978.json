@@ -1,0 +1,81 @@
+{
+  "status": "ok",
+  "message-type": "work",
+  "message-version": "1.0.0",
+  "message": {
+    "indexed": {
+      "date-parts": [[2026, 12, 28]],
+      "date-time": "2026-12-28T21:00:39Z",
+      "timestamp": 1798491639623,
+      "version": "4.11.3"
+    },
+    "publisher-location": "Piscataway, NJ, USA",
+    "standards-body": {
+      "name": "Substations Committee of the IEEE Power and Energy Society",
+      "acronym": "IEEE"
+    },
+    "reference-count": 0,
+    "publisher": "IEEE",
+    "isbn-type": [
+      {
+        "value": "9781504408400",
+        "type": "electronic"
+      }
+    ],
+    "license": [
+      {
+        "content-version": "stm-asf",
+        "delay-in-days": 0,
+        "URL": "https://doi.org/10.15223/policy-029"
+      },
+      {
+        "content-version": "stm-asf",
+        "delay-in-days": 0,
+        "URL": "https://doi.org/10.15223/policy-037"
+      }
+    ],
+    "content-domain": {
+      "domain": [],
+      "crossmark-restriction": false
+    },
+    "short-container-title": [],
+    "DOI": "10.1109/ieeestd.2016.7485978",
+    "type": "standard",
+    "created": {
+      "date-parts": [[2016, 6, 7]],
+      "date-time": "2016-06-07T14:09:03Z",
+      "timestamp": 1465308543000
+    },
+    "approved": {
+      "date-parts": [[2016, 1, 29]]
+    },
+    "source": "Crossref",
+    "is-referenced-by-count": 1,
+    "title": ["IEEE Guide for Safety in the Installation of Mobile Substation Equipment"],
+    "prefix": "10.1109",
+    "member": "263",
+    "container-title": [],
+    "original-title": [],
+    "deposited": {
+      "date-parts": [[2026, 12, 28]],
+      "date-time": "2026-12-28T20:12:50Z",
+      "timestamp": 1798488770000
+    },
+    "score": 1,
+    "resource": {
+      "primary": {
+        "URL": "https://ieeexplore.ieee.org/document/7485978/"
+      }
+    },
+    "subtitle": [],
+    "short-title": [],
+    "issued": {
+      "date-parts": [[null]]
+    },
+    "ISBN": ["9781504408400"],
+    "references-count": 0,
+    "URL": "https://doi.org/10.1109/ieeestd.2016.7485978",
+    "relation": {},
+    "subject": []
+  }
+}

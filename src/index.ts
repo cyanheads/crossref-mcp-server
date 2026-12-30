@@ -7,6 +7,10 @@
 import { createApp } from '@cyanheads/mcp-ts-core';
 import { allToolDefinitions } from './mcp-server/tools/definitions/index.js';
 import { initCrossrefService } from './services/crossref/crossref-service.js';
+import {
+  getRetractionWatchService,
+  initRetractionWatchService,
+} from './services/retraction-watch/retraction-watch-service.js';
 
 await createApp({
   name: 'crossref-mcp-server',
@@ -21,7 +25,7 @@ await createApp({
    */
   sessionMode: 'stateless',
   instructions:
-    'Use the `crossref_*` tools for scholarly metadata from the Crossref REST API. Works are keyed by DOI (`10.NNNN/suffix`), journals by ISSN, funders by a Funder Registry ID (`100000001`) or its full DOI (`10.13039/100000001`). Typical flow: `crossref_search_works` finds a DOI, then `crossref_get_work` for the full record, `crossref_get_references` for outgoing citations, or `crossref_format_citations` for BibTeX, RIS, or CSL-styled bibliographies; `crossref_search_journals` and `crossref_search_funders` cover venues and funders. No incoming citations (use OpenAlex). Offset pages of works can repeat or skip some, whatever the sort; only a cursor walk reads a whole list, past ~10K included: `cursor="*"` with `sort="created"` on `crossref_search_works` (with a query term and no `sort` it runs by relevance and can repeat or skip a record at a page boundary), `works_cursor="*"` on the works lists of `crossref_search_journals` / `crossref_search_funders` (newest-registered first; offset pages run newest-published first). The journal and funder name searches themselves take `offset` only. Each response names its own ceiling and continuation, and a cursor walk ends on the page that omits its continuation token — an empty page never carries one.',
+    'Use the `crossref_*` tools for scholarly metadata from the Crossref REST API. Works are keyed by DOI (`10.NNNN/suffix`), journals by ISSN, funders by a Funder Registry ID (`100000001`) or its full DOI (`10.13039/100000001`), publishers by a numeric member ID. Typical flow: `crossref_search_works` finds a DOI, then `crossref_get_work` for the full record, `crossref_get_references` for outgoing citations, or `crossref_format_citations` for BibTeX, RIS, or CSL-styled bibliographies. To read or screen up to 100 known DOIs in one call, list them in the `doi` filter of `crossref_search_works` with `rows` set to their number; `updatedBy` on a row names its retractions and corrections. `crossref_search_journals` and `crossref_search_funders` cover venues and funders, `crossref_get_member` a publisher by name or by the `memberId` its works carry, and `crossref_get_prefix` the registrant of a DOI prefix. No incoming citations (use OpenAlex). Offset pages of works can repeat or skip some, whatever the sort; only a cursor walk reads a whole list, past ~10K included: `cursor="*"` with `sort="created"` on `crossref_search_works`, `works_cursor="*"` on the works lists of the journal and funder tools. A walk ends on the page that omits its continuation token. The crossref-guide skill (skill://crossref-guide/SKILL.md) carries the checks for confirming a citation match, filter syntax, publisher and prefix questions, and what a missing field proves.',
   tools: [...allToolDefinitions],
   resources: [],
   prompts: [],
@@ -32,7 +36,11 @@ await createApp({
     // even when MCP_AUTH_MODE is jwt or oauth.
     requireAuth: false,
   },
-  setup() {
+  setup(core) {
     initCrossrefService();
+    initRetractionWatchService(core.config);
+  },
+  teardown() {
+    return getRetractionWatchService().close();
   },
 });

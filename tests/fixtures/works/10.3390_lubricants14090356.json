@@ -1,0 +1,428 @@
+{
+  "status": "ok",
+  "message-type": "work",
+  "message-version": "1.0.0",
+  "message": {
+    "indexed": {
+      "date-parts": [[2026, 9, 17]],
+      "date-time": "2026-09-17T13:01:50Z",
+      "timestamp": 1789650110922,
+      "version": "4.0.0"
+    },
+    "reference-count": 23,
+    "publisher": "MDPI AG",
+    "issue": "9",
+    "license": [
+      {
+        "start": {
+          "date-parts": [[2026, 9, 17]],
+          "date-time": "2026-09-17T00:00:00Z",
+          "timestamp": 1789603200000
+        },
+        "content-version": "vor",
+        "delay-in-days": 0,
+        "URL": "https:\/\/creativecommons.org\/licenses\/by\/4.0\/"
+      }
+    ],
+    "funder": [
+      {
+        "DOI": "10.13039\/501100012166",
+        "name": "National Key R&D Program of China",
+        "doi-asserted-by": "publisher",
+        "award": ["2024YFB3410501"],
+        "award-info": [{ "award-number": ["2024YFB3410501"] }],
+        "id": [{ "id": "10.13039\/501100012166", "id-type": "DOI", "asserted-by": "publisher" }]
+      },
+      {
+        "DOI": "10.13039\/501100001809",
+        "name": "National Natural Science Foundation of China",
+        "doi-asserted-by": "publisher",
+        "award": ["U2241246"],
+        "award-info": [{ "award-number": ["U2241246"] }],
+        "id": [{ "id": "10.13039\/501100001809", "id-type": "DOI", "asserted-by": "publisher" }]
+      },
+      {
+        "award": ["U2241246"],
+        "award-info": [{ "award-number": ["U2241246"] }],
+        "id": [
+          { "id": "https:\/\/ror.org\/01h0zpd94", "id-type": "ROR", "asserted-by": "publisher" }
+        ]
+      }
+    ],
+    "content-domain": { "domain": [], "crossmark-restriction": false },
+    "short-container-title": ["Lubricants"],
+    "abstract": "<jats:p>A three-dimensional thermo-elasto-hydrodynamic (TEHD) lubrication model is presented for the high-pressure deep-grooved mechanical seal employed. The thermo-elasto deformation behaviors of the seal rings are investigated using the finite element method (FEM). The parametric studies are conducted to explore the deformation characteristics of the seal face and sealing performance under different operating conditions. The results reveal that the deep-grooved face seal induces circumferential waviness deformation of the seal face, generating the hydrodynamic wedge effect dominated by the axial mechanical deformation along the circumferential direction. However, a significant hydrostatic effect produced by the deformation of the seal face along the radial direction is dominant in the load-carrying capacity of the fluid film. The thermo-mechanical coupling deformation of the seal face decreases with increasing fluid pressure and increases as the spring force and rotational speed increase. The leakage rate increases with higher fluid pressure, while it decreases with increased spring force and rotational speed. The axial stiffness of the fluid film increases with greater spring force and rotational speed but decreases with increasing fluid pressure. These findings can serve as theoretical guidance for developing high-pressure deep-grooved mechanical seals with enhanced reliability and stability.<\/jats:p>",
+    "DOI": "10.3390\/lubricants14090356",
+    "type": "journal-article",
+    "created": {
+      "date-parts": [[2026, 9, 17]],
+      "date-time": "2026-09-17T11:41:35Z",
+      "timestamp": 1789645295000
+    },
+    "page": "356",
+    "update-policy": "https:\/\/doi.org\/10.3390\/mdpi_crossmark_policy",
+    "source": "Crossref",
+    "is-referenced-by-count": 0,
+    "title": [
+      "Deformation Characteristics of the High-Pressure Mechanical Seal Based on the Thermo-Elasto-Hydrodynamic Lubrication Model"
+    ],
+    "prefix": "10.3390",
+    "volume": "14",
+    "author": [
+      {
+        "given": "Jie",
+        "family": "Liu",
+        "sequence": "first",
+        "affiliation": [
+          {
+            "name": "College of Mechanical Engineering, Zhejiang University of Technology, Hangzhou 310023, China"
+          },
+          { "name": "Hefei General Machinery Research Institute Co., Ltd., Hefei 230031, China" }
+        ],
+        "role": [
+          { "vocabulary": "crossref", "role": "author" },
+          { "role": "software", "vocabulary": "credit" },
+          { "role": "formal-analysis", "vocabulary": "credit" },
+          { "role": "data-curation", "vocabulary": "credit" },
+          { "role": "writing-original-draft", "vocabulary": "credit" }
+        ]
+      },
+      {
+        "given": "Wenjing",
+        "family": "Zhao",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "name": "College of Mechanical Engineering, Zhejiang University of Technology, Hangzhou 310023, China"
+          }
+        ],
+        "role": [
+          { "vocabulary": "crossref", "role": "author" },
+          { "role": "methodology", "vocabulary": "credit" },
+          { "role": "software", "vocabulary": "credit" },
+          { "role": "validation", "vocabulary": "credit" },
+          { "role": "formal-analysis", "vocabulary": "credit" },
+          { "role": "investigation", "vocabulary": "credit" },
+          { "role": "data-curation", "vocabulary": "credit" },
+          { "role": "writing-original-draft", "vocabulary": "credit" },
+          { "role": "visualization", "vocabulary": "credit" },
+          { "role": "funding-acquisition", "vocabulary": "credit" }
+        ]
+      },
+      {
+        "given": "Xiangkai",
+        "family": "Meng",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "name": "College of Mechanical Engineering, Zhejiang University of Technology, Hangzhou 310023, China"
+          }
+        ],
+        "role": [
+          { "vocabulary": "crossref", "role": "author" },
+          { "role": "conceptualization", "vocabulary": "credit" },
+          { "role": "methodology", "vocabulary": "credit" },
+          { "role": "validation", "vocabulary": "credit" },
+          { "role": "formal-analysis", "vocabulary": "credit" },
+          { "role": "investigation", "vocabulary": "credit" },
+          { "role": "resources", "vocabulary": "credit" },
+          { "role": "writing-review-editing", "vocabulary": "credit" },
+          { "role": "funding-acquisition", "vocabulary": "credit" }
+        ]
+      },
+      {
+        "given": "Kun",
+        "family": "Li",
+        "sequence": "additional",
+        "affiliation": [
+          { "name": "Hefei General Machinery Research Institute Co., Ltd., Hefei 230031, China" }
+        ],
+        "role": [
+          { "vocabulary": "crossref", "role": "author" },
+          { "role": "writing-review-editing", "vocabulary": "credit" },
+          { "role": "supervision", "vocabulary": "credit" },
+          { "role": "project-administration", "vocabulary": "credit" }
+        ]
+      },
+      {
+        "given": "Xiang",
+        "family": "Li",
+        "sequence": "additional",
+        "affiliation": [
+          { "name": "Hefei General Machinery Research Institute Co., Ltd., Hefei 230031, China" }
+        ],
+        "role": [
+          { "vocabulary": "crossref", "role": "author" },
+          { "role": "writing-review-editing", "vocabulary": "credit" }
+        ]
+      },
+      {
+        "given": "Siyun",
+        "family": "Ding",
+        "sequence": "additional",
+        "affiliation": [
+          { "name": "Hefei General Machinery Research Institute Co., Ltd., Hefei 230031, China" }
+        ],
+        "role": [
+          { "vocabulary": "crossref", "role": "author" },
+          { "role": "writing-review-editing", "vocabulary": "credit" }
+        ]
+      },
+      {
+        "ORCID": "https:\/\/orcid.org\/0000-0002-3502-7946",
+        "authenticated-orcid": false,
+        "given": "Xudong",
+        "family": "Peng",
+        "sequence": "additional",
+        "affiliation": [
+          {
+            "name": "College of Mechanical Engineering, Zhejiang University of Technology, Hangzhou 310023, China"
+          }
+        ],
+        "role": [
+          { "vocabulary": "crossref", "role": "author" },
+          { "role": "conceptualization", "vocabulary": "credit" },
+          { "role": "investigation", "vocabulary": "credit" },
+          { "role": "resources", "vocabulary": "credit" },
+          { "role": "writing-review-editing", "vocabulary": "credit" },
+          { "role": "supervision", "vocabulary": "credit" },
+          { "role": "project-administration", "vocabulary": "credit" },
+          { "role": "funding-acquisition", "vocabulary": "credit" }
+        ]
+      }
+    ],
+    "member": "1968",
+    "published-online": { "date-parts": [[2026, 9, 17]] },
+    "reference": [
+      {
+        "key": "ref_1",
+        "first-page": "275",
+        "article-title": "Performance of rotating high duty nuclear seals",
+        "volume": "45",
+        "author": "Mayer",
+        "year": "1989",
+        "journal-title": "Lubr. Eng."
+      },
+      {
+        "key": "ref_2",
+        "unstructured": "Fuse, T., Shimizu, T., and Nishiyama, K. (2003, January 8\u201310). Development of high reliable mechanical seal for nuclear power plant. Proceedings of the 17th International Conference on Fluid Sealing, York, UK. Available online: https:\/\/www.zhangqiaokeyan.com\/academic-conference-foreign_meeting-252176_thesis\/070508778115.html."
+      },
+      {
+        "key": "ref_3",
+        "doi-asserted-by": "crossref",
+        "first-page": "146",
+        "DOI": "10.1080\/05698197608982788",
+        "article-title": "Thermal deformation in a mechanical face seal",
+        "volume": "19",
+        "author": "Li",
+        "year": "1976",
+        "journal-title": "ASLE Trans."
+      },
+      {
+        "key": "ref_4",
+        "doi-asserted-by": "crossref",
+        "first-page": "90",
+        "DOI": "10.1016\/j.ijheatmasstransfer.2014.10.011",
+        "article-title": "An analytical approach to heat transfer and thermal distortions in non-contacting face seals",
+        "volume": "81",
+        "author": "Blasiak",
+        "year": "2015",
+        "journal-title": "Int. J. Heat Mass Transf."
+      },
+      {
+        "key": "ref_5",
+        "doi-asserted-by": "crossref",
+        "unstructured": "Nyemeck, A.P., Brunetiere, N., and Tournerie, B. (2012, January 2\u20134). Parametric study of the behavior of a mechanical face seal operating in mixed and TEHD lubrication regimes. Proceedings of the ASME 11th Biennial Conference on Engineering Systems Design and Analysis, Nantes, France.",
+        "DOI": "10.1115\/ESDA2012-82743"
+      },
+      {
+        "key": "ref_6",
+        "doi-asserted-by": "crossref",
+        "first-page": "608",
+        "DOI": "10.1115\/1.1510885",
+        "article-title": "TEHD lubrication of mechanical face seals in stable tracking mode: Part 1-Numerical model and experiments",
+        "volume": "125",
+        "author": "Tournerie",
+        "year": "2003",
+        "journal-title": "J. Tribol."
+      },
+      {
+        "key": "ref_7",
+        "doi-asserted-by": "crossref",
+        "first-page": "617",
+        "DOI": "10.1115\/1.1510886",
+        "article-title": "TEHD lubrication of mechanical face seals in stable tracking mode: Part 2-Parametric study",
+        "volume": "125",
+        "author": "Tournerie",
+        "year": "2003",
+        "journal-title": "J. Tribol."
+      },
+      {
+        "key": "ref_8",
+        "doi-asserted-by": "crossref",
+        "first-page": "841",
+        "DOI": "10.1115\/1.2768086",
+        "article-title": "Thermoelastohydrodynamic behavior of mechanical gas face seals operating at high pressure",
+        "volume": "129",
+        "author": "Thomas",
+        "year": "2007",
+        "journal-title": "J. Tribol."
+      },
+      {
+        "key": "ref_9",
+        "doi-asserted-by": "crossref",
+        "first-page": "2173",
+        "DOI": "10.1016\/j.net.2021.12.031",
+        "article-title": "An investigation into the thermo-elasto-hydrodynamic effect of notched mechanical seals",
+        "volume": "54",
+        "author": "Meng",
+        "year": "2022",
+        "journal-title": "Nucl. Eng. Technol."
+      },
+      {
+        "key": "ref_10",
+        "doi-asserted-by": "crossref",
+        "first-page": "864",
+        "DOI": "10.1631\/jzus.A1900163",
+        "article-title": "Thermo-elasto-hydrodynamic analysis of triangular textured mechanical face seals",
+        "volume": "20",
+        "author": "Yang",
+        "year": "2019",
+        "journal-title": "J. Zhejiang Univ.-Sci. A"
+      },
+      {
+        "key": "ref_11",
+        "doi-asserted-by": "crossref",
+        "first-page": "414",
+        "DOI": "10.1080\/10402000903350612",
+        "article-title": "Numerical modeling of thermohydrodynamic mechanical face seals",
+        "volume": "53",
+        "author": "Tournerie",
+        "year": "2010",
+        "journal-title": "Tribol. Trans."
+      },
+      {
+        "key": "ref_12",
+        "doi-asserted-by": "crossref",
+        "first-page": "1146",
+        "DOI": "10.1080\/10402004.2013.812758",
+        "article-title": "Three-dimensional flow\u2013heat coupling model of a wavy-tilt-dam mechanical seal",
+        "volume": "56",
+        "author": "Liu",
+        "year": "2013",
+        "journal-title": "Tribol. Trans."
+      },
+      {
+        "key": "ref_13",
+        "doi-asserted-by": "crossref",
+        "first-page": "43",
+        "DOI": "10.1016\/j.triboint.2015.03.020",
+        "article-title": "Mechanism of a wavy-tilt-dam mechanical seal under different working conditions",
+        "volume": "90",
+        "author": "Liu",
+        "year": "2015",
+        "journal-title": "Tribol. Int."
+      },
+      {
+        "key": "ref_14",
+        "doi-asserted-by": "crossref",
+        "unstructured": "Wen, S.Z., and Huang, P. (2012). Principles of Tribology, Tsinghua University Press.",
+        "DOI": "10.1002\/9781118062913"
+      },
+      {
+        "key": "ref_15",
+        "doi-asserted-by": "crossref",
+        "first-page": "448",
+        "DOI": "10.1016\/j.triboint.2008.08.006",
+        "article-title": "Steadily loaded journal bearings: Quasi-3D mass-energy-conserving analysis",
+        "volume": "42",
+        "author": "Stefani",
+        "year": "2009",
+        "journal-title": "Tribol. Int."
+      },
+      {
+        "key": "ref_16",
+        "doi-asserted-by": "crossref",
+        "first-page": "1053",
+        "DOI": "10.1016\/0017-9310(63)90006-1",
+        "article-title": "Measurements of convective heat transfer from a horizontal cylinder rotating in a tank of water",
+        "volume": "6",
+        "author": "Becker",
+        "year": "1963",
+        "journal-title": "Int. J. Heat Mass Transf."
+      },
+      {
+        "key": "ref_17",
+        "doi-asserted-by": "crossref",
+        "first-page": "031011",
+        "DOI": "10.1115\/1.4033212",
+        "article-title": "Experimental thermal analysis of a mechanical face seal",
+        "volume": "8",
+        "author": "Ayadi",
+        "year": "2016",
+        "journal-title": "J. Therm. Sci. Eng. Appl."
+      },
+      {
+        "key": "ref_18",
+        "unstructured": "Chaple, R.P.B. (2026, September 02). Numerical Stabilization of Convection-Diffusion-Reaction Problems. Delft, Delft Institute of Applied Mathematics, Delft University of Technology. Available online: https:\/\/www.semanticscholar.org\/paper\/Numerical-Stabilization-of-Convection-Diusion-R-Chaple\/6616801720ca543e3f1baad6f21e57c5e10ca54d?p2df=."
+      },
+      {
+        "key": "ref_19",
+        "doi-asserted-by": "crossref",
+        "first-page": "1402",
+        "DOI": "10.1177\/1350650117752952",
+        "article-title": "Thermohydrodynamic analysis on herringbone-grooved mechanical face seals with a quasi-3D model",
+        "volume": "232",
+        "author": "Meng",
+        "year": "2018",
+        "journal-title": "Proc. Inst. Mech. Eng. Part J J. Eng. Tribol."
+      },
+      {
+        "key": "ref_20",
+        "unstructured": "Qiu, Y.J. (2022). Study on Thermo-Hydrodynamic Wedge Effect of Notched End Face Mechanical Seals. [Doctoral Dissertation, Zhejiang University of Technology]."
+      },
+      {
+        "key": "ref_21",
+        "unstructured": "Gu, Y.Q. (1990). Fluid Dynamic Sealing, Petroleum University Press."
+      },
+      {
+        "key": "ref_22",
+        "unstructured": "Nau, B.S., and Mayer, E. (1977). Mechanical Seals, Butterworth-Heinemann. [3rd ed.]."
+      },
+      {
+        "key": "ref_23",
+        "unstructured": "Mayer, E. (1969, January 5\u20139). Thermohydrodynamics in mechanical seals. Proceedings of the 4th International Conference on Fluid Sealing, Philadelphia, PA, USA."
+      }
+    ],
+    "container-title": ["Lubricants"],
+    "original-title": [],
+    "language": "en",
+    "link": [
+      {
+        "URL": "https:\/\/www.mdpi.com\/2075-4442\/14\/9\/356\/pdf",
+        "content-type": "unspecified",
+        "content-version": "vor",
+        "intended-application": "similarity-checking"
+      }
+    ],
+    "deposited": {
+      "date-parts": [[2026, 9, 17]],
+      "date-time": "2026-09-17T12:02:44Z",
+      "timestamp": 1789646564000
+    },
+    "score": 1,
+    "resource": { "primary": { "URL": "https:\/\/www.mdpi.com\/2075-4442\/14\/9\/356" } },
+    "subtitle": [],
+    "short-title": [],
+    "issued": { "date-parts": [[2026, 9, 17]] },
+    "references-count": 23,
+    "journal-issue": { "issue": "9", "published-online": { "date-parts": [[2026, 9]] } },
+    "alternative-id": ["lubricants14090356"],
+    "URL": "https:\/\/doi.org\/10.3390\/lubricants14090356",
+    "relation": {},
+    "ISSN": ["2075-4442"],
+    "issn-type": [{ "value": "2075-4442", "type": "electronic" }],
+    "subject": [],
+    "published": { "date-parts": [[2026, 9, 17]] }
+  }
+}

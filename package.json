@@ -2,7 +2,7 @@
   "name": "@cyanheads/crossref-mcp-server",
   "version": "0.7.0",
   "mcpName": "io.github.cyanheads/crossref-mcp-server",
-  "description": "Resolve DOIs, search 190M+ scholarly works, fetch references, and look up publishers via the Crossref REST API. STDIO or Streamable HTTP.",
+  "description": "Resolve DOIs, search 190M+ Crossref works, fetch references, format citations, and look up journals, funders, and publishers via MCP. STDIO or Streamable HTTP.",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -47,11 +47,13 @@
   "keywords": [
     "crossref",
     "doi",
-    "scholarly",
+    "scholarly-metadata",
+    "academic-search",
     "research",
     "citations",
-    "metadata",
-    "open-access",
+    "bibtex",
+    "bibliometrics",
+    "retractions",
     "mcp",
     "mcp-server",
     "model-context-protocol",
@@ -59,7 +61,8 @@
     "bun",
     "stdio",
     "streamable-http",
-    "ai-agent"
+    "ai-agent",
+    "cyanheads"
   ],
   "repository": {
     "type": "git",
@@ -81,9 +84,9 @@
     }
   ],
   "license": "Apache-2.0",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "engines": {
-    "bun": ">=1.4.4",
+    "bun": ">=1.5.0",
     "node": ">=24.0.0"
   },
   "publishConfig": {
@@ -91,7 +94,7 @@
   },
   "trustedDependencies": ["@socketsecurity/bun-security-scanner"],
   "dependencies": {
-    "@cyanheads/mcp-ts-core": "^0.13.27",
+    "@cyanheads/mcp-ts-core": "^0.13.29",
     "pino-pretty": "^13.2.0",
     "zod": "^4.6.7"
   },

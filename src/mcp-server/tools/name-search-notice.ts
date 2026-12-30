@@ -2,8 +2,9 @@
  * @fileoverview What crossref_search_journals and crossref_search_funders say about how a name
  * search went: the respelling that matched, the records bearing the exact name below the page, what
  * the other spellings of the name's apostrophe hold, the search that matched nothing, and the
- * refusal to pick one record of several. Worded once, so the two tools say the same thing the same
- * way. Also the `content[]` rendering of the `notice` these sentences share with the tools' own.
+ * refusal to pick one record of several. crossref_get_member says the same of its own name search.
+ * Worded once, so the tools say the same thing the same way. Also the `content[]`
+ * rendering of the `notice` these sentences share with the tools' own.
  * @module mcp-server/tools/name-search-notice
  */
 
@@ -11,11 +12,24 @@ import { mdText, mdTextAtLineStart } from '@/mcp-server/tools/markdown-text.js';
 import { collapseWhitespace } from '@/services/crossref/markup-text.js';
 import type { ExactMatch, OtherSpelling } from '@/services/crossref/name-checks.js';
 import { hasApostrophe } from '@/services/crossref/name-query.js';
-import { funderEntry, journalEntry, type NameEntry } from '@/services/crossref/name-records.js';
+import {
+  funderEntry,
+  journalEntry,
+  memberEntry,
+  type NameEntry,
+} from '@/services/crossref/name-records.js';
 import type { ListSearchResult } from '@/services/crossref/name-search.js';
 
-/** What the two tools search by name. */
+/** The records with a works list, which the two search tools find by name. */
 export type NamedKind = 'journal' | 'funder';
+
+/** Every kind of record found by name. */
+type SearchedKind = NamedKind | 'member';
+
+/** What a refusal shows of a record. */
+type Listed = Pick<NameEntry, 'name' | 'id' | 'totalDois'>;
+
+type Candidate = { name: string; id: string | undefined; totalDois?: number | undefined };
 
 /** What each kind of record is called in a sentence, and the input that looks one up. */
 const WORDS = {
@@ -32,9 +46,10 @@ const WORDS = {
     noId: 'no ISSN registered',
     noneHasId:
       'None of those has an ISSN registered, so none has a works list to fetch: narrow the query, or call crossref_search_works with queryContainerTitle set to the journal title.',
-    works: 'its works',
+    needsOne: 'include_works requires an unambiguous journal. ',
+    purpose: 'to fetch its works',
     entry: journalEntry,
-    candidate: (name: string, id: string | undefined) => ({
+    candidate: ({ name, id }: Candidate) => ({
       title: name,
       ...(id !== undefined && { issn: id }),
     }),
@@ -51,11 +66,33 @@ const WORDS = {
     ids: 'registry IDs',
     noId: 'no registry ID',
     noneHasId: 'None of those has a registry ID to re-run with: narrow the query.',
-    works: 'its funded works',
+    needsOne: 'include_works requires an unambiguous funder. ',
+    purpose: 'to fetch its funded works',
     entry: funderEntry,
-    candidate: (name: string, id: string | undefined) => ({
+    candidate: ({ name, id }: Candidate) => ({
       name,
       ...(id !== undefined && { id }),
+    }),
+  },
+  member: {
+    many: 'members',
+    name: 'name',
+    names: 'Names',
+    written: 'write "University", not "Univ"',
+    named: 'named',
+    unnamed: '(unnamed)',
+    idInput: 'member_id',
+    idLabel: '',
+    ids: 'member IDs',
+    noId: 'no member ID',
+    noneHasId: 'None of those has a member ID to re-run with: narrow the query.',
+    needsOne: '',
+    purpose: 'to read its record',
+    entry: memberEntry,
+    candidate: ({ name, id, totalDois }: Candidate) => ({
+      ...(id !== undefined && { id: Number(id) }),
+      name,
+      ...(totalDois !== undefined && { totalDois }),
     }),
   },
 } as const;
@@ -69,7 +106,7 @@ const quoted = (text: string) => `"${collapseWhitespace(text)}"`;
 const AND = new Intl.ListFormat('en', { type: 'conjunction' });
 const OR = new Intl.ListFormat('en', { type: 'disjunction' });
 
-const counted = (kind: NamedKind, count: number) =>
+const counted = (kind: SearchedKind, count: number) =>
   `${count} ${count === 1 ? kind : WORDS[kind].many}`;
 
 /**
@@ -79,7 +116,7 @@ const counted = (kind: NamedKind, count: number) =>
  * on its own.
  */
 export function nameSearchNotices(
-  kind: NamedKind,
+  kind: SearchedKind,
   query: string | undefined,
   { totalResults, respelling, exact, spellings = [] }: ListSearchResult<unknown>,
 ): string[] {
@@ -115,7 +152,7 @@ export function nameSearchNotices(
  * An apostrophe is only worth advice when the query has none: one it has was tried every way.
  */
 export function noMatchNotice(
-  kind: NamedKind,
+  kind: SearchedKind,
   query: string | undefined,
   { respelling }: ListSearchResult<unknown>,
 ): string {
@@ -142,16 +179,17 @@ export function noMatchNotice(
 }
 
 /**
- * The refusal to choose among several matches, for `ambiguous_journal` and `ambiguous_funder`: the
- * page's records, those another spelling of the name holds when the query matched one alone, and
- * every record bearing the exact name, each with the ID to call again with, in the message and in
- * the error data alike. A client reading only `content[]` sees the message alone. Another
- * spelling's list is held to the caller's `rows`, as the page is, and to the exact names past them.
+ * The refusal to choose among several matches, for `ambiguous_journal`, `ambiguous_funder`, and
+ * `ambiguous_member`: the page's records, those another spelling of the name holds when the query
+ * matched one alone, and every record bearing the exact name, each with the ID to call again with,
+ * in the message and in the error data alike. A client reading only `content[]` sees the message
+ * alone. Another spelling's list is held to the caller's `rows`, as the page is, and to the exact
+ * names past them.
  * In the data, `match` marks a candidate bearing the exact name and gives its position, and `query`
  * the other spelling whose list holds the candidate.
  */
 export function ambiguousMatch(
-  kind: NamedKind,
+  kind: SearchedKind,
   query: string | undefined,
   { items, totalResults, respelling, exact, spellings = [] }: ListSearchResult<unknown>,
   rows: number,
@@ -170,22 +208,29 @@ export function ambiguousMatch(
     noId,
     noneHasId,
     unnamed,
-    works,
+    needsOne,
+    purpose,
     entry,
     candidate,
   } = WORDS[kind];
   const toCandidate = (
-    { name = unnamed, id }: Pick<NameEntry, 'name' | 'id'>,
+    { name = unnamed, id, totalDois }: Listed,
     exactMatch: ExactMatch | undefined,
     spelling?: string,
   ) => ({
-    ...candidate(name, id),
+    ...candidate({ name, id, totalDois }),
     ...(exactMatch && { match: exactMatch.position }),
     ...(exactMatch?.alternateName !== undefined && { alternateName: exactMatch.alternateName }),
     ...(spelling !== undefined && { query: spelling }),
   });
-  const listOf = (records: readonly Pick<NameEntry, 'name' | 'id'>[]) =>
-    records.map(({ name = unnamed, id }) => `"${name}" (${id ?? noId})`).join(', ');
+  const listOf = (records: readonly Listed[]) =>
+    records
+      .map(({ name = unnamed, id, totalDois }) => {
+        const size =
+          totalDois === undefined ? '' : `, ${totalDois} ${totalDois === 1 ? 'DOI' : 'DOIs'}`;
+        return `"${name}" (${id ?? noId}${size})`;
+      })
+      .join(', ');
 
   const page = items.map(entry);
   const exactInList = exact?.kind === 'found' ? exact.matches : [];
@@ -213,15 +258,14 @@ export function ambiguousMatch(
     spellings.some((other) => other.kind === 'unanswered');
 
   /** Whether a record this lists can be called again for: a journal can have no ISSN registered. */
-  const isReachable = [...page, ...exactInList, ...others.flatMap(({ shown }) => shown)].some(
-    ({ id }) => id !== undefined,
-  );
+  const everyListed = [...page, ...exactInList, ...others.flatMap(({ shown }) => shown)];
+  const isReachable = everyListed.some(({ id }) => id !== undefined);
 
   const sentences = [
     ...(query !== undefined && respelling?.kind === 'matched'
       ? [respelledSentence(query, respelling.query)]
       : []),
-    `include_works requires an unambiguous ${kind}. The query matched ${counted(kind, totalResults)}${isPartialPage ? `; this page lists ${page.length}` : ''}: ${listOf(page)}.`,
+    `${needsOne}The query matched ${counted(kind, totalResults)}${isPartialPage ? `; this page lists ${page.length}` : ''}: ${listOf(page)}.`,
     ...others.map((other) =>
       listsOthers
         ? `${heldClause(kind, other)}${other.shown.length < other.totalResults ? `; this lists ${other.shown.length} of them` : ''}: ${listOf(other.shown)}.`
@@ -230,8 +274,11 @@ export function ambiguousMatch(
     ...(exactNames.length > 0 ? [`Exact ${label}: ${exactNames.join(', ')}.`] : []),
     ...uncheckedSentences(kind, spellings),
     ...(exactNames.length > 0 ? [] : unreadSentences(kind, spellings)),
+    ...(everyListed.some(({ totalDois }) => totalDois !== undefined)
+      ? ['The counts cover only works with an issued date.']
+      : []),
     isReachable
-      ? `Re-run with ${idInput} set to one of those ${ids}${isPartial ? `, or narrow the query if the ${kind} you want is not among them,` : ''} to fetch ${works}.`
+      ? `Re-run with ${idInput} set to one of those ${ids}${isPartial ? `, or narrow the query if the ${kind} you want is not among them,` : ''} ${purpose}.`
       : noneHasId,
   ];
   return {
@@ -293,11 +340,11 @@ const respelledSentence = (query: string, matched: string) =>
 const addsRecords = (other: OtherSpelling): other is ReadSpelling =>
   other.kind === 'read' && other.totalResults > other.repeats;
 
-const heldClause = (kind: NamedKind, { query, totalResults }: ReadSpelling) =>
+const heldClause = (kind: SearchedKind, { query, totalResults }: ReadSpelling) =>
   `${quoted(query)} matches ${counted(kind, totalResults)}`;
 
 /** What another spelling holds, for a page of the list that leaves it out. */
-function heldSentences(kind: NamedKind, other: ReadSpelling): string[] {
+function heldSentences(kind: SearchedKind, other: ReadSpelling): string[] {
   const held = `${heldClause(kind, other)}, listed separately`;
   if (other.exact.length > 0) {
     const [first = '', ...rest] = exactSentences(kind, other.exact);
@@ -311,7 +358,7 @@ function heldSentences(kind: NamedKind, other: ReadSpelling): string[] {
 }
 
 /** The spellings Crossref did not answer for, which leave open whether another record exists. */
-function uncheckedSentences(kind: NamedKind, spellings: readonly OtherSpelling[]): string[] {
+function uncheckedSentences(kind: SearchedKind, spellings: readonly OtherSpelling[]): string[] {
   const names = queriesOf(spellings, 'unanswered');
   if (names.length === 0) return [];
   return [
@@ -320,7 +367,7 @@ function uncheckedSentences(kind: NamedKind, spellings: readonly OtherSpelling[]
 }
 
 /** The spellings nothing asked for, whose records the answer leaves out. */
-function unreadSentences(kind: NamedKind, spellings: readonly OtherSpelling[]): string[] {
+function unreadSentences(kind: SearchedKind, spellings: readonly OtherSpelling[]): string[] {
   const names = queriesOf(spellings, 'unread');
   return names.length === 0
     ? []
@@ -331,7 +378,7 @@ const queriesOf = (spellings: readonly OtherSpelling[], state: OtherSpelling['ki
   spellings.filter((other) => other.kind === state).map((other) => quoted(other.query));
 
 /** The records bearing the exact name, the ones an ID reads apart from the ones none does. */
-function exactSentences(kind: NamedKind, matches: readonly ExactMatch[]): string[] {
+function exactSentences(kind: SearchedKind, matches: readonly ExactMatch[]): string[] {
   const reachable = exactList(
     kind,
     matches.filter((match) => match.id !== undefined),
@@ -354,7 +401,11 @@ function exactSentences(kind: NamedKind, matches: readonly ExactMatch[]): string
  * Each record bearing the exact name, with the ID that looks it up and where it ranks: in the
  * answer's own list, or in that of the spelling given.
  */
-function exactList(kind: NamedKind, matches: readonly ExactMatch[], spelling?: string): string[] {
+function exactList(
+  kind: SearchedKind,
+  matches: readonly ExactMatch[],
+  spelling?: string,
+): string[] {
   const { idLabel, noId, unnamed } = WORDS[kind];
   return matches.map(({ name = unnamed, id, position, alternateName }) => {
     const known = id === undefined ? noId : `${idLabel}${id}`;

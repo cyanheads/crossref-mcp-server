@@ -78,11 +78,11 @@ export function pageTooLarge(body: string): McpError | undefined {
 }
 
 /** The reason each Crossref rejection `type` is declared under; anything else is `invalid_parameter`. */
-const REJECTION_REASONS: Record<string, ErrorContract> = {
-  'filter-not-available': UNKNOWN_FILTER,
-  'sort-criteria-incompatible-with-cursor': SORT_CURSOR_CONFLICT,
-  'cursor-invalid': INVALID_CURSOR,
-};
+const REJECTION_REASONS = new Map<string, ErrorContract>([
+  ['filter-not-available', UNKNOWN_FILTER],
+  ['sort-criteria-incompatible-with-cursor', SORT_CURSOR_CONFLICT],
+  ['cursor-invalid', INVALID_CURSOR],
+]);
 
 /**
  * The hyphenated spelling of an underscored filter key, when Crossref lists it as a valid
@@ -131,7 +131,7 @@ export function crossrefRejection(rejected: RejectedInput[] | undefined): McpErr
       { data: { rejected: [] } },
     );
   }
-  const entry = REJECTION_REASONS[first.type] ?? INVALID_PARAMETER;
+  const entry = REJECTION_REASONS.get(first.type) ?? INVALID_PARAMETER;
   const suggestion = first.type === 'filter-not-available' ? filterSuggestion(first) : undefined;
   const suggested = rejected
     .filter((input) => input.type === 'filter-not-available')

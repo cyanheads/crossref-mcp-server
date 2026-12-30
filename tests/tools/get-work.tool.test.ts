@@ -949,10 +949,10 @@ describe('getWorkTool', () => {
   });
 
   /**
-   * A link the rule keeps — its `href` addresses more than its text names — reaches a Markdown
-   * reader as the tag it is, address included, rather than as the element name alone.
+   * A link whose `href` addresses more than its text names: the address reaches both surfaces, and
+   * no tag does.
    */
-  it('carries a kept link tag onto content[] with its address', async () => {
+  it('carries the address of a link onto both surfaces', async () => {
     mockGetWork.mockResolvedValue(
       makeRawWork({
         abstract:
@@ -963,10 +963,10 @@ describe('getWorkTool', () => {
     const result = await runToolContract(getWorkTool, { doi: '10.1161/jaha.121.024246' });
     const text = result.content.map(blockText).join('\n');
 
-    expect(text).toContain(
-      '\\<jats:ext-link xlink:href="https://clinicaltrials.gov/ct2/show/NCT02196038">',
-    );
-    expect(text).toContain('https://clinicaltrials.gov/\\</jats:ext-link>');
+    const abstract =
+      'Registration URL: https://clinicaltrials.gov/ (https://clinicaltrials.gov/ct2/show/NCT02196038)';
+    expect(result.structuredContent).toMatchObject({ abstract });
+    expect(text).toContain(abstract);
   });
 
   it('collapses a lone newline in a title with no adjacent indentation', async () => {
@@ -1136,6 +1136,30 @@ describe('getWorkTool', () => {
         '',
         '**Authors:** showing 1 of 40, starting at index 0',
       ].join('\n'),
+    );
+  });
+
+  /** 10.1126/science.1080885: Crossref keeps the suffix out of `family`. */
+  it('keeps a name suffix, apart in the data and in place in the line', async () => {
+    mockGetWork.mockResolvedValue(
+      makeRawWork({
+        author: [
+          { given: 'Harry Y.', family: 'McSween', suffix: 'Jr.', sequence: 'first' },
+          { given: 'James W.', family: 'Rice', suffix: 'Jr.', sequence: 'additional' },
+        ],
+      }),
+    );
+
+    const result = await runToolContract(getWorkTool, { doi: '10.1126/science.1080885' });
+
+    expect(result.structuredContent).toMatchObject({
+      authors: [
+        { given: 'Harry Y.', family: 'McSween', suffix: 'Jr.' },
+        { given: 'James W.', family: 'Rice', suffix: 'Jr.' },
+      ],
+    });
+    expect(result.content.map(blockText).join('\n')).toContain(
+      '- Harry Y. McSween Jr. (first)\n- James W. Rice Jr. (additional)',
     );
   });
 
@@ -1732,7 +1756,22 @@ describe('getWorkTool texts', () => {
     expect(texts).not.toMatch(
       /second request|one request|\b404\b|\/works\/|subject classification/i,
     );
-    expect(texts).toContain('a posted-content record of subtype preprint also carries');
+  });
+
+  /** Every session loads the description, and the output schema already describes each field. */
+  it('names the routes a caller takes next, and leaves the field list to the output schema', () => {
+    const { description } = getWorkTool;
+    for (const route of [
+      'crossref_get_references',
+      'crossref_get_member',
+      'crossref_search_works',
+      'OpenAlex',
+      'publishedVersions',
+      'an absent one does not prove there was none',
+    ]) {
+      expect(description).toContain(route);
+    }
+    expect(description.length).toBeLessThan(1500);
   });
 });
 

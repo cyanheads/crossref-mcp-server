@@ -385,7 +385,7 @@ describe('crossref_get_work citation fields', () => {
       family: deposited[0]?.family,
       sequence: 'additional',
     });
-    // Crossref's role restates the array an entry sits in, so it is not relayed.
+    // Each deposits the role `editor` alone, which the output key already says.
     expect(JSON.stringify(sc.editors)).not.toContain('role');
     expect(text).toContain('**ISBN:** 9786560365452');
     expect(text).toContain('**Editors:**');
@@ -855,6 +855,90 @@ describe('crossref_get_work edition, publisher location, and translators', () =>
 });
 
 /**
+ * The people deposited outside the author, editor, and translator lists, and the roles deposited
+ * on any of them. How a role is read and which entries are left out is tabled in
+ * `work-contributors.test.ts`; these prove the wiring over captured records.
+ */
+describe('crossref_get_work contributors and roles', () => {
+  beforeEach(() => serve(captured));
+
+  it.each([
+    [
+      'the reviewer of a peer review',
+      '10.5256/f1000research.210046.r547643',
+      { given: 'İpek', family: 'Saralar', roles: ['reviewer'], sequence: 'first' },
+      undefined,
+      'İpek Saralar (first) [roles: reviewer]',
+    ],
+    [
+      'the chair of a thesis',
+      '10.32469/10355/60386',
+      { given: 'Bradley R.', family: 'Curs', roles: ['chair'], sequence: 'additional' },
+      2,
+      'Bradley R. Curs (additional) [roles: chair]',
+    ],
+  ])('returns %s apart from the authors', async (_label, doi, person, authorCount, line) => {
+    const result = await getWork(doi);
+    const sc = structured(result);
+
+    expect(sc.contributors).toEqual([person]);
+    expect(sc.authorCount).toBe(authorCount);
+    expect(commonmark(textOf(result))).toContain(
+      `<p><strong>Contributors:</strong></p>\n<ul>\n<li>${line}</li>\n</ul>`,
+    );
+  });
+
+  it.each([
+    ['a thesis depositing one empty entry', '10.14264/d171147'],
+    ['a review that names no reviewer', '10.1039/d4ra08825e/v2/review1'],
+    ['a review whose reviewer is still its author', '10.32388/kkcnxz'],
+  ])('returns no contributors for %s', async (_label, doi) => {
+    const result = await getWork(doi);
+
+    expect(structured(result)).not.toHaveProperty('contributors');
+    expect(textOf(result)).not.toContain('Contributors:');
+  });
+
+  it('returns them whole whatever author page is asked for', async () => {
+    const result = await getWork('10.32469/10355/60386', { offset: 1, limit: 1 });
+
+    expect(structured(result)).toMatchObject({
+      authorCount: 2,
+      authors: [{ given: 'Nino', family: 'Kalatozi' }],
+      contributors: [{ family: 'Curs' }],
+    });
+  });
+
+  it('returns the roles of an author beyond authorship, and none where that is all', async () => {
+    const result = await getWork('10.3390/lubricants14090356');
+    const { authors } = structured(result) as { authors: { family: string; roles?: string[] }[] };
+
+    expect(authors.map((a) => [a.family, a.roles?.length])).toEqual([
+      ['Liu', 4],
+      ['Zhao', 9],
+      ['Meng', 8],
+      ['Li', 3],
+      ['Li', 1],
+      ['Ding', 1],
+      ['Peng', 7],
+    ]);
+    expect(authors[0]?.roles).toEqual([
+      'software',
+      'formal-analysis',
+      'data-curation',
+      'writing-original-draft',
+    ]);
+    expect(renderedText(textOf(result))).toContain(
+      'Kun Li (additional) [roles: writing-review-editing, supervision, project-administration] — Hefei General Machinery Research Institute Co., Ltd., Hefei 230031, China',
+    );
+
+    const plain = await getWork('10.1038/s41586-020-2649-2');
+    expect(JSON.stringify(structured(plain).authors)).not.toContain('roles');
+    expect(textOf(plain)).not.toContain('[roles:');
+  });
+});
+
+/**
  * Both times are one shared projection and line, tabled in `work-dates.test.ts`; this case proves
  * crossref_get_work wires them in.
  */
@@ -892,6 +976,169 @@ describe('crossref_get_work abstract tables', () => {
       .find((l) => l.includes('Abstract P02 Table 1 Results'));
     expect(line).toContain('Results || | Control | PBC non-fatigued | PBC fatigued ||');
     expect(renderedText(textOf(result))).toContain(table);
+  });
+});
+
+/** A trial registration: a dataset whose summary is deposited as its description. */
+const DESCRIBED_DATASET = '10.1257/rct.20049-2.0';
+/** The second version of a reviewed preprint. */
+const VERSIONED_PREPRINT = '10.7554/elife.107162.2';
+/** A standard whose committee is deposited apart from its publisher. */
+const STANDARD = '10.1109/ieeestd.2016.7485978';
+
+/**
+ * What a record without an abstract says it is, which version of a work it is, and the body
+ * behind a standard. Datasets, databases, and components deposit a description where an article
+ * deposits an abstract, so the two stay apart on both surfaces.
+ */
+describe('crossref_get_work description, version, and standards body', () => {
+  it('returns the description of a dataset on both surfaces, and no abstract', async () => {
+    serve(captured);
+    const result = await getWork(DESCRIBED_DATASET);
+    const description =
+      'This two-session randomized online experiment in Japan examines how facing a human or a generative AI counterpart affects offers, beliefs about acceptance, and acceptance decisions in the ultimatum game. We investigate how inequity aversion and beliefs contribute to differences in offers and whether experience with a counterpart affects decisions one week later.';
+
+    expect(structured(result).description).toBe(description);
+    expect(structured(result)).not.toHaveProperty('abstract');
+    expect(renderedText(textOf(result))).toContain(
+      `Abstract:\nNot deposited\nDescription:\n${description}\n`,
+    );
+  });
+
+  it('returns the version of a preprint on both surfaces, beside its abstract', async () => {
+    serve(captured);
+    const result = await getWork(VERSIONED_PREPRINT);
+
+    expect(structured(result).version).toEqual({ version: '2', language: 'en' });
+    expect(structured(result).abstract).toMatch(/^A human ability to adapt/);
+    expect(structured(result)).not.toHaveProperty('description');
+    expect(textOf(result)).toContain('\n**Version:** 2 | **Version language:** en\n');
+    expect(textOf(result)).not.toContain('**Description:**');
+  });
+
+  it('returns the body behind a standard on both surfaces, apart from its publisher', async () => {
+    serve(captured);
+    const result = await getWork(STANDARD);
+
+    expect(structured(result)).toMatchObject({
+      publisher: 'IEEE',
+      standardsBody: {
+        name: 'Substations Committee of the IEEE Power and Energy Society',
+        acronym: 'IEEE',
+      },
+    });
+    expect(textOf(result)).toContain(
+      '\n**Publisher:** IEEE\n**Standards body:** Substations Committee of the IEEE Power and Energy Society (IEEE)\n',
+    );
+  });
+
+  it.each<[string, Message, Message, string[]]>([
+    [
+      'markup and entities, as an abstract is read',
+      {
+        description:
+          '<p>Cd<sup>2+</sup> uptake in rice &amp;amp; maize.</p><p>See Segal (2019) <doi:10.1214/18-AOAS1159> and <https://mc-stan.org/>.</p>',
+      },
+      {
+        description:
+          'Cd^{2+} uptake in rice & maize. See Segal (2019) <doi:10.1214/18-AOAS1159> and <https://mc-stan.org/>.',
+      },
+      [
+        'Cd^{2+} uptake in rice & maize. See Segal (2019) <doi:10.1214/18-AOAS1159> and <https://mc-stan.org/>.',
+      ],
+    ],
+    [
+      'a line break, folded so the text stays one paragraph',
+      { description: 'Target RA: 330.543\r\n\r\n- PI: I. Pagano' },
+      { description: 'Target RA: 330.543 - PI: I. Pagano' },
+      ['Target RA: 330.543 - PI: I. Pagano'],
+    ],
+    [
+      'text that opens like a Markdown block',
+      { description: '# 19. Figure S1' },
+      { description: '# 19. Figure S1' },
+      ['# 19. Figure S1'],
+    ],
+    [
+      'a version with no language',
+      { version: { version: 'v1' } },
+      { version: { version: 'v1' } },
+      ['Version: v1\n'],
+    ],
+    [
+      'a version whose language is blank',
+      { version: { version: ' 3 ', language: '' } },
+      { version: { version: '3' } },
+      ['Version: 3\n'],
+    ],
+    [
+      'a version with a language alone',
+      { version: { language: 'en' } },
+      { version: { language: 'en' } },
+      ['Version language: en\n'],
+    ],
+    [
+      'a standards body with an acronym alone',
+      { 'standards-body': { name: '&nbsp;', acronym: 'DIN' } },
+      { standardsBody: { acronym: 'DIN' } },
+      ['Standards body: DIN\n'],
+    ],
+    [
+      'a standards body with a name alone',
+      { 'standards-body': { name: 'Transmission &amp; Distribution Committee' } },
+      { standardsBody: { name: 'Transmission & Distribution Committee' } },
+      ['Standards body: Transmission & Distribution Committee\n'],
+    ],
+    [
+      'all three beside an abstract',
+      {
+        abstract: '<jats:p>What was found.</jats:p>',
+        description: 'What it is.',
+        version: { version: '2' },
+        'standards-body': { name: 'ASTM International', acronym: 'ASTM' },
+      },
+      {
+        abstract: 'What was found.',
+        description: 'What it is.',
+        version: { version: '2' },
+        standardsBody: { name: 'ASTM International', acronym: 'ASTM' },
+      },
+      [
+        'Version: 2\n',
+        'Standards body: ASTM International (ASTM)\n',
+        'Abstract:\nWhat was found.\nDescription:\nWhat it is.\n',
+      ],
+    ],
+  ])('reads %s', async (_case, deposited, expected, lines) => {
+    serve(() => ({ message: { DOI: '10.5555/described', type: 'dataset', ...deposited } }));
+    const result = await getWork('10.5555/described');
+
+    expect(structured(result)).toEqual({
+      doi: '10.5555/described',
+      type: 'dataset',
+      ...expected,
+    });
+    for (const line of lines) expect(`${renderedText(textOf(result))}\n`).toContain(line);
+  });
+
+  it('omits each one deposited blank, and its line, like one never deposited', async () => {
+    const bare = { DOI: '10.5555/described', type: 'dataset' };
+    serve(() => ({ message: bare }));
+    const without = await getWork('10.5555/described');
+    serve(() => ({
+      message: {
+        ...bare,
+        description: '<p> &nbsp; </p>',
+        version: { version: ' ', language: '' },
+        'standards-body': {},
+      },
+    }));
+    const blank = await getWork('10.5555/described');
+
+    expect(structured(without)).toEqual({ doi: '10.5555/described', type: 'dataset' });
+    expect(blank.structuredContent).toEqual(without.structuredContent);
+    expect(textOf(blank)).toBe(textOf(without));
+    expect(textOf(without)).not.toMatch(/Description|Version|Standards body/);
   });
 });
 
@@ -1551,6 +1798,50 @@ describe('crossref_get_work member', () => {
 
     expect(structured(result)).not.toHaveProperty('memberId');
     expect(textOf(result)).not.toContain('Member ID');
+  });
+});
+
+/**
+ * Crossref writes a field a record lacks as `null` on `/works/{doi}`, where a works list leaves the
+ * key out. The captured journal article has a `null` publisher and member.
+ */
+describe('crossref_get_work fields sent as null', () => {
+  const NULL_PUBLISHER = '10.56279/bmrj.v27i1.7';
+
+  it('returns the captured record without the publisher and member it lacks', async () => {
+    expect(captured(NULL_PUBLISHER).message).toMatchObject({ publisher: null, member: null });
+    serve(captured);
+    const result = await getWork(NULL_PUBLISHER);
+
+    expect(structured(result)).toMatchObject({
+      doi: NULL_PUBLISHER,
+      containerTitle: 'Business Management Review',
+      volume: '27',
+    });
+    expect(structured(result)).not.toHaveProperty('publisher');
+    expect(structured(result)).not.toHaveProperty('memberId');
+    expect(textOf(result)).not.toMatch(/Publisher:|Member ID|null/);
+  });
+
+  it.each([
+    ['a journal article', '10.1038/s41586-020-2649-2'],
+    ['a retracted article', '10.1016/S0140-6736(20)31180-6'],
+    ['a preprint', '10.1101/2025.11.10.687519'],
+    ['a grant', '10.35802/220488'],
+    ['a peer review', '10.5194/amt-2017-159-rc2'],
+    ['a dataset', '10.1257/rct.20049-2.0'],
+    ['a standard', '10.1109/ieeestd.2016.7485978'],
+  ])('reads any field of %s sent as null as one left out', async (_kind, doi) => {
+    for (const field of Object.keys(captured(doi).message).filter((key) => key !== 'DOI')) {
+      const { [field]: _dropped, ...without } = captured(doi).message;
+      serve((asked) => ({ ...captured(asked), message: without }));
+      const absent = await getWork(doi);
+      serve((asked) => ({ ...captured(asked), message: { ...without, [field]: null } }));
+      const nulled = await getWork(doi);
+
+      expect(nulled.structuredContent, field).toEqual(absent.structuredContent);
+      expect(textOf(nulled), field).toBe(textOf(absent));
+    }
   });
 });
 

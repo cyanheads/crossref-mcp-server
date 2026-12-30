@@ -3,8 +3,8 @@
  * Crossref record onto it, and its Markdown block. The pieces a row shares with crossref_get_work
  * — titles, dates, locators, update links, funders, licenses, links, trial numbers, assertions,
  * relations — come from the `work-*` modules, so both tools name, describe, and render them alike.
- * Authors and editors are this row's own: names alone, where crossref_get_work adds the ORCID,
- * affiliations, and sequence.
+ * People are named alone, a contributor with its roles; with `authorDetails` each carries what
+ * crossref_get_work returns but the author order.
  *
  * The per-work caps are applied in the projection, once, so `structuredContent` and `format()` are
  * handed the same list, and the deposited total rides beside each capped one.
@@ -20,7 +20,16 @@ import {
   assertionSections,
   projectAssertions,
 } from '@/mcp-server/tools/work-assertions.js';
-import { personName } from '@/mcp-server/tools/work-contributors.js';
+import {
+  contributorEntries,
+  contributorLine,
+  fullName,
+  type Person,
+  PersonSchema,
+  personName,
+  projectPerson,
+  projectRoles,
+} from '@/mcp-server/tools/work-contributors.js';
 import {
   approvedFields,
   approvedLine,
@@ -49,6 +58,7 @@ import {
 import { locatorFields, locatorLine, projectLocators } from '@/mcp-server/tools/work-locators.js';
 import { groupRelations, RelationSchema, relationLine } from '@/mcp-server/tools/work-relations.js';
 import {
+  containerNames,
   furtherTitleLines,
   projectContainerTitles,
   projectSubtitle,
@@ -63,15 +73,6 @@ import { formatDateParts, resolveWorkSummaryDate } from '@/services/crossref/dat
 import { normalizeNonEmptyText } from '@/services/crossref/markup-text.js';
 import type { CrossrefAuthor, RawCrossrefWork } from '@/services/crossref/types.js';
 
-/** An author or editor, by name alone. */
-const PersonSchema = z.object({
-  given: z.string().optional().describe('Given name'),
-  family: z.string().optional().describe('Family name'),
-  name: z.string().optional().describe('Name when no given/family split is available'),
-});
-
-type Person = z.infer<typeof PersonSchema>;
-
 export const WorkSummarySchema = z
   .object({
     doi: z.string().describe('Canonical DOI'),
@@ -82,7 +83,7 @@ export const WorkSummarySchema = z
       .array(PersonSchema.describe('Author'))
       .optional()
       .describe(
-        'Author list for this work, capped at authorLimit. Omitted when the record deposits no author field.',
+        'Author list for this work, capped at authorLimit: names, and with authorDetails the orcid, affiliation, and roles deposited for each. Omitted when the record deposits no author field.',
       ),
     authorCount: z
       .number()
@@ -94,13 +95,25 @@ export const WorkSummarySchema = z
       .array(PersonSchema.describe('Editor'))
       .optional()
       .describe(
-        'Editors of the work, or of the book or proceedings containing it, capped at authorLimit like the authors. Omitted when the record deposits none.',
+        'Editors of the work, or of the book or proceedings containing it, capped at authorLimit and detailed by authorDetails like the authors. Omitted when the record deposits none.',
       ),
     editorCount: z
       .number()
       .optional()
       .describe(
         'Total number of editors deposited for this work, before the authorLimit cap. Greater than the length of editors when the cap cut the list; raise authorLimit, or pass the doi of this work to crossref_get_work for the whole list.',
+      ),
+    contributors: z
+      .array(PersonSchema.describe('Contributor'))
+      .optional()
+      .describe(
+        'People credited in any other role: the reviewer of a peer review, the readers, supervisors, and chairs of a thesis, the chairs of a conference. Translators are the exception: crossref_get_work alone returns them. Roles are always returned; authorLimit caps the list and authorDetails adds orcid and affiliation, as for the authors. Omitted when the record names none.',
+      ),
+    contributorCount: z
+      .number()
+      .optional()
+      .describe(
+        'Total number of contributors, before the authorLimit cap; crossref_get_work returns them all.',
       ),
     published: z
       .object({
@@ -204,21 +217,33 @@ function cutToSelection(raw: RawCrossrefWork, selection: readonly SelectName[]):
   return cut;
 }
 
-/** The first `limit` of a record's authors or editors, by name. */
-function firstPeople(deposited: readonly CrossrefAuthor[], limit: number): Person[] {
-  return deposited.slice(0, limit).map(personName);
+/** What a page asks of each row. */
+type SummaryOptions = {
+  selection: readonly SelectName[];
+  authorLimit: number;
+  authorDetails: boolean;
+  funderLimit: number;
+};
+
+/** The first `authorLimit` of a record's authors or editors: whole with `authorDetails`, else by name. */
+function firstPeople(
+  deposited: readonly CrossrefAuthor[],
+  list: 'author' | 'editor',
+  { authorLimit, authorDetails }: SummaryOptions,
+): Person[] {
+  return deposited
+    .slice(0, authorLimit)
+    .map((entry) => (authorDetails ? projectPerson(entry, list) : personName(entry)));
 }
 
 /** Project a Crossref record onto the summary, with its per-work lists cut at their limits. */
-export function projectWorkSummary(
-  record: RawCrossrefWork,
-  opts: { selection: readonly SelectName[]; authorLimit: number; funderLimit: number },
-): WorkSummary {
+export function projectWorkSummary(record: RawCrossrefWork, opts: SummaryOptions): WorkSummary {
   const raw = cutToSelection(record, opts.selection);
   const published = resolveWorkSummaryDate(raw);
   const publisher = normalizeNonEmptyText(raw.publisher);
   // Crossref sends `relation: {}` on a record that relates to nothing.
   const relations = raw.relation ? groupRelations(raw.relation) : [];
+  const contributors = contributorEntries(raw);
   return {
     doi: raw.DOI,
     ...projectTitles(raw),
@@ -226,11 +251,21 @@ export function projectWorkSummary(
     ...(raw.type != null && { type: raw.type }),
     ...(raw.author && {
       authorCount: raw.author.length,
-      authors: firstPeople(raw.author, opts.authorLimit),
+      authors: firstPeople(raw.author, 'author', opts),
     }),
     ...(raw.editor?.length && {
       editorCount: raw.editor.length,
-      editors: firstPeople(raw.editor, opts.authorLimit),
+      editors: firstPeople(raw.editor, 'editor', opts),
+    }),
+    ...(contributors.length > 0 && {
+      contributorCount: contributors.length,
+      contributors: contributors
+        .slice(0, opts.authorLimit)
+        .map(({ entry, list }) =>
+          opts.authorDetails
+            ? projectPerson(entry, list)
+            : { ...personName(entry), ...projectRoles(entry, list) },
+        ),
     }),
     ...(published !== undefined && { published }),
     ...projectApproved(raw),
@@ -262,19 +297,67 @@ export function projectWorkSummary(
   };
 }
 
-/** The authors or editors on one line, saying how to get the rest of a list that was cut. */
-function peopleLine(label: string, people: readonly Person[], total: number, rest: string): string {
-  const names = people
-    .map((p) => [p.given, p.family, p.name].filter(Boolean).join(' '))
-    .filter(Boolean)
-    .map(mdText)
-    .join(', ');
-  const cut = total > people.length ? ` — showing ${people.length} of ${total}; ${rest}` : '';
-  return `**${label}:** ${names}${cut}`;
+/** A person inside a line of people: the name, then any roles; nothing for an author with neither. */
+function personLabel(p: Person): string {
+  const name = mdText(fullName(p));
+  return p.roles ? `${name || '(unknown)'} (${p.roles.map(mdText).join(', ')})` : name;
 }
 
-/** A work's Markdown block, closed by the blank line that ends its last list. */
-export function workSummaryLines(w: WorkSummary): string[] {
+/**
+ * Whether a page carries what only `authorDetails` returns: an ORCID or affiliation on anyone, or
+ * roles on an author or editor. `format()` is handed the result and never the input, so the layout
+ * is read off the page. One that asked and found nothing deposited holds the same data as one that
+ * did not ask, and reads the same.
+ */
+export function carriesAuthorDetails(works: readonly WorkSummary[]): boolean {
+  const isLocated = (p: Person) => p.orcid !== undefined || p.affiliation !== undefined;
+  return works.some(
+    (w) =>
+      [w.authors, w.editors].some((people) =>
+        people?.some((p) => isLocated(p) || p.roles !== undefined),
+      ) || w.contributors?.some(isLocated),
+  );
+}
+
+/**
+ * A work's authors, editors, and contributors, each list saying how to get the rest when it was
+ * cut. Names alone share a line; `onePerLine` gives each person crossref_get_work's line, in lists
+ * opened and closed by a blank line so the next field is never read into the last bullet.
+ */
+function peopleLines(w: WorkSummary, onePerLine: boolean): string[] {
+  const lines: string[] = [];
+  for (const { label, people, count, route } of [
+    { label: 'Authors', people: w.authors, count: w.authorCount, route: 'to page the rest' },
+    { label: 'Editors', people: w.editors, count: w.editorCount, route: 'for the whole list' },
+    {
+      label: 'Contributors',
+      people: w.contributors,
+      count: w.contributorCount,
+      route: 'for the whole list',
+    },
+  ]) {
+    if (!people?.length) continue;
+    const total = count ?? people.length;
+    const cut =
+      total > people.length
+        ? `showing ${people.length} of ${total}; call crossref_get_work with doi ${w.doi} ${route}`
+        : '';
+    if (onePerLine) {
+      lines.push('', `**${label}:**${cut && ` ${cut}`}`, ...people.map(contributorLine));
+    } else {
+      const names = people.map(personLabel).filter(Boolean).join(', ');
+      lines.push(`**${label}:** ${names}${cut && ` — ${cut}`}`);
+    }
+  }
+  if (onePerLine && lines.length > 0) lines.push('');
+  return lines;
+}
+
+/**
+ * A work's Markdown block, closed by the blank line that ends its last list. `onePersonPerLine` is
+ * `carriesAuthorDetails` for the page the work is on.
+ */
+export function workSummaryLines(w: WorkSummary, onePersonPerLine: boolean): string[] {
   const lines = [`### ${titleHeading(w)}`];
   for (const line of [
     subtitleLine(w),
@@ -287,13 +370,7 @@ export function workSummaryLines(w: WorkSummary): string[] {
   ]) {
     if (line) lines.push(line);
   }
-  const containers = w.containerTitles?.length
-    ? w.containerTitle && !w.containerTitles.includes(w.containerTitle)
-      ? [w.containerTitle, ...w.containerTitles]
-      : w.containerTitles
-    : w.containerTitle
-      ? [w.containerTitle]
-      : [];
+  const containers = containerNames(w);
   if (containers.length) lines.push(`**Journal:** ${containers.map(mdText).join(' | ')}`);
   const locators = locatorLine(w);
   if (locators) lines.push(locators);
@@ -314,15 +391,7 @@ export function workSummaryLines(w: WorkSummary): string[] {
     for (const section of leading) lines.push('', ...section);
     lines.push('');
   }
-  const fetchWork = `call crossref_get_work with doi ${w.doi}`;
-  if (w.authors?.length) {
-    const total = w.authorCount ?? w.authors.length;
-    lines.push(peopleLine('Authors', w.authors, total, `${fetchWork} to page the rest`));
-  }
-  if (w.editors?.length) {
-    const total = w.editorCount ?? w.editors.length;
-    lines.push(peopleLine('Editors', w.editors, total, `${fetchWork} for the whole list`));
-  }
+  lines.push(...peopleLines(w, onePersonPerLine));
   if (w.isReferencedByCount !== undefined) lines.push(`**Cited by:** ${w.isReferencedByCount}`);
   if (w.referencesCount !== undefined) lines.push(`**References:** ${w.referencesCount}`);
   if (w.score !== undefined) lines.push(`**Score:** ${w.score}`);

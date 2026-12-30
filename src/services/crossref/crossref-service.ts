@@ -31,12 +31,13 @@ import {
   type FundersSearchOptions,
   type JournalsSearchOptions,
   type ListSearchResult,
+  type NameSearchOptions,
   searchFunders,
   searchJournals,
+  searchMembers,
 } from './name-search.js';
 import { getPublishedVersions, type PublishedVersionsLookup } from './published-versions.js';
 import type {
-  CrossrefSingleMessage,
   RawCrossrefFunder,
   RawCrossrefJournal,
   RawCrossrefMember,
@@ -88,6 +89,15 @@ export class CrossrefService {
    */
   getMember(id: number, ctx: Context, scope?: RequestScope): Promise<RawCrossrefMember | null> {
     return this.singleRecord(`/members/${encodeURIComponent(String(id))}`, ctx, scope);
+  }
+
+  /** Search members by name — see `searchMembers`. */
+  searchMembers(
+    opts: NameSearchOptions,
+    ctx: Context,
+    scope?: RequestScope,
+  ): Promise<ListSearchResult<RawCrossrefMember>> {
+    return searchMembers(this.client, opts, ctx, scope);
   }
 
   /**
@@ -220,8 +230,7 @@ export class CrossrefService {
     scope?: RequestScope,
   ): Promise<T | null> {
     try {
-      const envelope = await this.client.request<CrossrefSingleMessage<T>>(path, ctx, scope);
-      return envelope.message;
+      return await this.client.requestRecord<T>(path, ctx, scope);
     } catch (err) {
       // httpErrorFromResponse maps 404 → McpError(NotFound); the upstream contract
       // deliberately leaves 404 alone so it arrives here unmodified.
@@ -252,8 +261,7 @@ export function initCrossrefService(): void {
   const cfg = getServerConfig();
   if (!cfg.mailto) {
     logger.warning(
-      '[crossref-mcp-server] CROSSREF_MAILTO is not set — using the anonymous Crossref pool with stricter rate limits. ' +
-        'Set CROSSREF_MAILTO to your contact email to enable polite-pool priority access.',
+      '[crossref-mcp-server] CROSSREF_MAILTO is not set, so requests use the anonymous Crossref pool and its lower rate limits. Set CROSSREF_MAILTO to your contact email for the higher limits of the polite pool.',
     );
   }
 }

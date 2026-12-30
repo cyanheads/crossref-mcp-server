@@ -879,6 +879,7 @@ describe('a side request Crossref fails', () => {
       timeoutMs: 40_000,
       clampLimits: true,
       normalizeInputs: true,
+      retractionReasons: false,
     });
     service = new CrossrefService();
     const lone = journal('Women’s Philosophy Review', '1369-4324');

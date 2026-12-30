@@ -1,0 +1,78 @@
+{
+  "status": "ok",
+  "message-type": "work",
+  "message-version": "1.0.0",
+  "message": {
+    "institution": [
+      {
+        "name": "University of Missouri--Columbia",
+        "department": ["Educational leadership and policy analysis"]
+      }
+    ],
+    "indexed": {
+      "date-parts": [[2022, 4, 5]],
+      "date-time": "2022-04-05T18:55:25Z",
+      "timestamp": 1649184925861
+    },
+    "reference-count": 0,
+    "publisher": "University of Missouri Libraries",
+    "content-domain": { "domain": [], "crossmark-restriction": false },
+    "chair": [
+      {
+        "given": "Bradley R.",
+        "family": "Curs",
+        "sequence": "additional",
+        "affiliation": [],
+        "role": [{ "role": "chair", "vocabulary": "crossref" }]
+      }
+    ],
+    "short-container-title": [],
+    "abstract": "<jats:p>[ACCESS RESTRICTED TO THE UNIVERSITY OF MISSOURI AT AUTHOR'S REQUEST.] U.S. higher education institutions are facing growing pressure with regard to campus crime. Furthermore, there is a rising public concern about campus safety and security. Hence, institutions are seeking ways to promote safer environments on college campuses so that they can continue to offer quality education, carry out cutting edge research, and provide an outstanding service to humanity within the current fiscal and political milieu. This study provided information to colleges and universities as well as their employees about the factors that influence campus crime. At the same time, the current study offered information to scholars studying crime and violence within higher education, other disciplines, and in the society.<\/jats:p>",
+    "DOI": "10.32469\/10355\/60386",
+    "type": "dissertation",
+    "created": {
+      "date-parts": [[2021, 4, 14]],
+      "date-time": "2021-04-14T20:10:46Z",
+      "timestamp": 1618431046000
+    },
+    "approved": { "date-parts": [[2016, 5]] },
+    "source": "Crossref",
+    "is-referenced-by-count": 0,
+    "title": [
+      "Campus crime : an examination of its relationship to student, instituional and community characteristics"
+    ],
+    "prefix": "10.32469",
+    "author": [
+      {
+        "sequence": "additional",
+        "affiliation": [],
+        "role": [{ "role": "author", "vocabulary": "crossref" }]
+      },
+      {
+        "given": "Nino",
+        "family": "Kalatozi",
+        "sequence": "first",
+        "affiliation": [],
+        "role": [{ "role": "author", "vocabulary": "crossref" }]
+      }
+    ],
+    "member": "14073",
+    "container-title": [],
+    "original-title": [],
+    "deposited": {
+      "date-parts": [[2021, 4, 14]],
+      "date-time": "2021-04-14T20:18:39Z",
+      "timestamp": 1618431519000
+    },
+    "score": 1,
+    "degree": ["Ph. D."],
+    "resource": { "primary": { "URL": "https:\/\/hdl.handle.net\/10355\/60386" } },
+    "subtitle": [],
+    "short-title": [],
+    "issued": { "date-parts": [[null]] },
+    "references-count": 0,
+    "URL": "https:\/\/doi.org\/10.32469\/10355\/60386",
+    "relation": {},
+    "subject": []
+  }
+}
