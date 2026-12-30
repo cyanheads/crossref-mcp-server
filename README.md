@@ -184,7 +184,7 @@ No account or key is needed. Your email in `CROSSREF_MAILTO` (`-e CROSSREF_MAILT
 | `CROSSREF_BASE_URL` | Crossref API base URL. | `https://api.crossref.org` |
 | `CROSSREF_TIMEOUT_MS` | Timeout for each attempt at a request, in ms (`1000` to `60000`). A value above `25000` can let a call outlast the 60 s that MCP clients wait by default. | `10000` |
 | `CROSSREF_CLAMP_LIMITS` | Apply a tool's limit when a page size or the length of `dois` is over it, with a notice. Set `false` to reject the call instead. | `true` |
-| `CROSSREF_NORMALIZE_INPUTS` | Accept DOIs and funder DOIs as pasted, with spaces, labels, brackets, or a link missing its `https://`. Set `false` to take only a bare DOI, a `https://doi.org/` or `https://dx.doi.org/` link, or a `doi:` prefix. | `true` |
+| `CROSSREF_NORMALIZE_INPUTS` | Accept DOIs and funder DOIs as pasted, with labels, brackets, or a link missing its `https://`. Set `false` to take only a bare DOI, a `https://doi.org/` or `https://dx.doi.org/` link, or a `doi:` prefix. | `true` |
 | `CROSSREF_RETRACTION_REASONS` | Say why each retraction, correction, or expression of concern on record with Retraction Watch was issued. The first call that needs it downloads [the data Crossref publishes](https://gitlab.com/crossref/retraction-watch-data), about 70 MB, and a call after a day renews it. About 6 MB stays in memory. | `false` |
 | `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http`. | `stdio` |
 | `MCP_HTTP_PORT` | HTTP server port. | `3010` |

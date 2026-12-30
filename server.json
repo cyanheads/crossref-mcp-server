@@ -50,7 +50,7 @@
         },
         {
           "name": "CROSSREF_NORMALIZE_INPUTS",
-          "description": "Accept a DOI or funder DOI in the form it was pasted (padded, labeled \"DOI: \", bracketed or quoted, a doi.org link without its scheme or on www.doi.org, or with its slash percent-encoded) instead of rejecting it at schema validation.",
+          "description": "Accept a DOI or funder DOI in the form it was pasted (labeled\"DOI: \", bracketed or quoted, a doi.org link without its scheme or on www.doi.org, or with its slash percent-encoded) instead of rejecting it at schema validation.",
           "format": "boolean",
           "isRequired": false,
           "default": "true"
@@ -116,7 +116,7 @@
         },
         {
           "name": "CROSSREF_NORMALIZE_INPUTS",
-          "description": "Accept a DOI or funder DOI in the form it was pasted (padded, labeled \"DOI: \", bracketed or quoted, a doi.org link without its scheme or on www.doi.org, or with its slash percent-encoded) instead of rejecting it at schema validation.",
+          "description": "Accept a DOI or funder DOI in the form it was pasted (labeled\"DOI: \", bracketed or quoted, a doi.org link without its scheme or on www.doi.org, or with its slash percent-encoded) instead of rejecting it at schema validation.",
           "format": "boolean",
           "isRequired": false,
           "default": "true"

@@ -31,7 +31,7 @@ const ServerConfigSchema = z.object({
     .stringbool()
     .default(true)
     .describe(
-      'Accept a DOI or funder DOI in the form it was pasted (padded, labeled "DOI: ", bracketed or quoted, a doi.org link without its scheme or on www.doi.org, or with its slash percent-encoded) instead of rejecting it at schema validation',
+      'Accept a DOI or funder DOI in the form it was pasted (labeled "DOI: ", bracketed or quoted, a doi.org link without its scheme or on www.doi.org, or with its slash percent-encoded) instead of rejecting it at schema validation',
     ),
   retractionReasons: z
     .stringbool()

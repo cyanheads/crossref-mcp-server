@@ -94,7 +94,7 @@ These were checked against the live API. Each one shapes a tool.
 - **A person's `role` can say more than the list they are on:** `corresponding-author`, or a CRediT code such as `formal-analysis`.
 - **Dissertations and most standards have no publication date.** All 1.1 million dissertations carry `approved` and none carries a publication date, so a publication-date filter matches none of them. `from-approved-date` and `until-approved-date` do.
 - **A dataset has a description where an article has an abstract.** About a third of sampled datasets carry one, as do some databases and components, and none of those carries an abstract as well.
-- **DOI counts and coverage shares leave out works with no issued date.** PLOS's record counts 422,245 works, while its counts by type add 4.7 million components. The overall share also mixes types: Elsevier's abstracts are on its preprints and hardly ever on its journal articles.
+- **DOI counts and coverage shares leave out works with no issued date.** PLOS's record counts about 422,000 works, while its counts by type add 4.7 million components. The overall share also mixes types: Elsevier's abstracts are on its preprints and hardly ever on its journal articles.
 - **An organization may be named by ROR alone.** In samples, about 3.5% of funding acknowledgements and 2.6% of affiliations had a ROR ID and no name.
 - **A journal's works are split across its ISSNs.** BMJ's record lists seven; one of them holds 5,514 of its 456,306 works, none newer than 1988. An ISSN can also belong to two records: `1536-6065` is on both *Physical Review* and *Physical Review (Series I)*.
 - **A prefix outlives a sale.** `10.1155` is registered to Hindawi (member 98), while `10.1155/2024/9760680` is published by Wiley (member 311).
@@ -207,7 +207,7 @@ Every pass is linear in the length of the field, including on text made of thous
 Crossref's API carries the Retraction Watch record ID of an update and never the reason. Crossref publishes the reasons in a CSV of about 70 MB and 75,000 records, renewed on working days, with an ETag and no smaller form.
 
 - **Off unless the operator turns it on.** It makes a second host and a large download part of a server that otherwise asks Crossref one question at a time. When it is off, the output schema leaves `reasons` out: a caller cannot turn it on, and a field that is never filled reads as a retraction nobody explained.
-- **The file is read as a stream and only three columns are kept,** each distinct list of reasons once. That is about 6 MB, so nothing is written to disk.
+- **The file is read as a stream and only three columns are kept,** with repeated values held once. That is about 6 MB, so nothing is written to disk.
 - **One download serves every caller, and none can cancel it.** A caller waits at most 5 seconds, counted from when the download began, so a slow one holds up the calls that arrive as it starts and no others. After a day the next call renews the copy in the background, and a copy that cannot be renewed is kept.
 - **An answer without reasons says why:** the data was not read, or it does not hold the record. A file with one malformed record is refused whole, since a skipped row would make the second statement false.
 - **A record filed under another nature than its entry's type is named.** Crossref has no type for a reinstatement and gives a reinstated paper a `retraction` entry (`10.1016/j.ophtha.2023.11.021`), so the reasons beside it would read as those of a standing retraction. The type itself is relayed as Crossref has it. Of 1,367 entries compared, 6 differed, 5 of them reinstatements.
@@ -217,7 +217,7 @@ Crossref's API carries the Retraction Watch record ID of an update and never the
 - **25 DOIs a call, the rest handed back.** That is what fits the batch deadline when an operator has set no contact address and Crossref allows one request at a time. With one set, three run together.
 - **Markup in a citation is converted inside the format's own syntax,** so a BibTeX entry stays valid and its identifiers stay as written.
 - **Numbered styles are numbered across the call.** Crossref renders each citation alone and numbers every one 1.
-- **An editor label with no name is removed.** For a work without editors, many styles still print the label: MLA gives `Science, edited by , vol. 337`. Crossref's record says whether the work has an editor, so the label comes out only when it has none.
+- **An editor label with no name is removed.** For a work without editors, many styles still print the label: MLA gives `Science, edited by , vol. 337`. Crossref's record says whether the work has an editor, so the label comes out only when it has none. Where a name or the end of a title can stand, the word has to be printed as a blank label is, in lower case with its own mark: authors are called Ed and `Editors`, and many titles are `Letter to the Editor`. A label in any other form there stays.
 - **Each batch is checked for retractions in one extra request.** A formatted citation gives no sign that the work was withdrawn.
 
 ### Errors
