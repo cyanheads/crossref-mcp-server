@@ -367,7 +367,7 @@ describe('styled text', () => {
     );
     expect(
       text('Doe, J. See <a href=“https://doi.org/10.1/x y”>it</a> <i>now</i>. 10.1234/x'),
-    ).toBe('Doe, J. See <a href="https://doi.org/10.1/x y">it</a> now. 10.1234/x');
+    ).toBe('Doe, J. See it (https://doi.org/10.1/x y) now. 10.1234/x');
   });
 
   /** Title-casing styles: `modern-language-association` and `chicago-author-date`. */

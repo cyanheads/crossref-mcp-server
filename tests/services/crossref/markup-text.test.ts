@@ -279,26 +279,23 @@ describe('normalizeMarkupText', () => {
   });
 
   /**
-   * The link exception holds on this surface too, where it is earned. An `<ext-link>` whose
-   * `xlink:href` addresses a trial record its text does not name keeps its tag, because
-   * removing the tag deletes the address — the same failure the rule exists to prevent,
-   * whichever field it happens in.
+   * An `<ext-link>` whose `xlink:href` addresses a trial record its text does not name: removing
+   * the tag alone would delete the address.
    */
-  it('leaves a link in an abstract whole when its address is only in the href', () => {
+  it('writes a link’s address after its text when only the href holds it', () => {
     const raw =
       '<jats:p>Registered at <jats:ext-link ext-link-type="clintrialgov" xlink:href="https://clinicaltrials.gov/ct2/show/NCT01234567">NCT01234567</jats:ext-link>.</jats:p>';
     expect(normalizeMarkupText(raw)).toBe(
-      'Registered at <jats:ext-link ext-link-type="clintrialgov" xlink:href="https://clinicaltrials.gov/ct2/show/NCT01234567">NCT01234567</jats:ext-link>.',
+      'Registered at NCT01234567 (https://clinicaltrials.gov/ct2/show/NCT01234567).',
     );
   });
 
   /**
-   * And comes out where it is not. A structured abstract deposits its trial registration,
-   * accession, or URL as the element's own text and repeats it in the `href`, so the tag
-   * protects nothing while putting a namespace-bearing XML tag in the middle of an abstract.
+   * A structured abstract deposits its trial registration, accession, or URL as the element's own
+   * text and repeats it in the `href`, so writing it again would say it twice.
    * The trailing space before the period is the deposit's own line break, not the strip's.
    */
-  it('removes a link in an abstract whose text already carries the address', () => {
+  it('writes no address after a link whose text already carries it', () => {
     expect(
       normalizeMarkupText(
         '<jats:sec><jats:title>Trial registration number</jats:title><jats:p>\n  <jats:ext-link xmlns:xlink="http://www.w3.org/1999/xlink" ext-link-type="clintrialgov" xlink:href="NCT06494904">NCT06494904</jats:ext-link>\n  .\n</jats:p></jats:sec>',
@@ -1099,17 +1096,17 @@ describe('escaped markup on the JATS surface', () => {
     // The href addresses more than the text names, so the tags stay, closer and all.
     [
       'on &lt;a href="http://www.zoom.us/"&gt;Zoom&lt;/a&gt; and &lt;i&gt;x&lt;/i&gt;',
-      'on <a href="http://www.zoom.us/">Zoom</a> and x',
+      'on Zoom (http://www.zoom.us/) and x',
     ],
     // A kept link's closer stays with it; an unpaired escaped closer of a link name comes out.
     [
       '&lt;/a&gt;&lt;a href="https://e.org/z"&gt;d&lt;/a&gt; then &lt;a href="#x"&gt;e&lt;/a&gt;',
-      '<a href="https://e.org/z">d</a> then e',
+      'd (https://e.org/z) then e',
     ],
     // Upper case is the same link, its closer found in either letter case.
     [
       'see &lt;A HREF="http://x.org/"&gt;site&lt;/A&gt; and &lt;i&gt;y&lt;/i&gt;',
-      'see <A HREF="http://x.org/">site</A> and y',
+      'see site (http://x.org/) and y',
     ],
     [
       'see &lt;A HREF="https://osf.io/t5nes"&gt;https://osf.io/t5nes&lt;/A&gt; and &lt;i&gt;y&lt;/i&gt;',
@@ -1179,10 +1176,7 @@ describe('escaped markup on the JATS surface', () => {
    */
   it.each([
     ['<p title="&lt;i&gt;x&lt;/i&gt;">y</p>', 'y'],
-    [
-      '<a href="https://e.org/z" title="&lt;/b&gt;">d</a> &lt;/b&gt;',
-      '<a href="https://e.org/z" title="</b>">d</a>',
-    ],
+    ['<a href="https://e.org/z" title="&lt;/b&gt;">d</a> &lt;/b&gt;', 'd (https://e.org/z)'],
     ['&lt;span <b>x</b>&gt;y&lt;/span&gt;', '<span x>y'],
     ['&lt;span title="a<jats:i>b</jats:i>c"&gt;y&lt;/span&gt;', '<span title="a b c">y'],
     ["&lt;span title='a<jats:i>b</jats:i>c'&gt;y&lt;/span&gt;", "<span title='a b c'>y"],
@@ -1325,7 +1319,7 @@ describe('markup escaped twice on the JATS surface', () => {
     ],
     [
       'on &amp;lt;a href=&amp;quot;http://www.zoom.us/&amp;quot;&amp;gt;Zoom&amp;lt;/a&amp;gt; and &amp;lt;i&amp;gt;x&amp;lt;/i&amp;gt;',
-      'on <a href="http://www.zoom.us/">Zoom</a> and x',
+      'on Zoom (http://www.zoom.us/) and x',
     ],
     ['agents. &amp;lt;/P&amp;gt;&amp;lt;P&amp;gt; Methods: y', 'agents. Methods: y'],
     ['&amp;lt;i&amp;gt;a</i>b&amp;lt;/i&amp;gt;', 'a</i>b'],
@@ -1479,23 +1473,26 @@ describe('stripReferenceMarkup', () => {
   });
 
   /**
-   * A link's URL can live in an attribute, so removing the tag can delete it. `a`, `ext-link`,
-   * and `uri` — which takes an `xlink:href` in JATS — are off the name list for that reason,
-   * and stay whole wherever the text does not already carry what the `href` holds.
+   * A link's URL can live in an attribute, so removing the tag can delete it. It is written after
+   * the link's text wherever that text does not carry what the `href` holds.
    */
-  it('leaves a link tag whole so its href survives', () => {
-    const anchor = 'Preprint, <a href="http://arxiv.org/abs/1102.1113v1">arXiv:1102.1113v1</a>.';
-    expect(stripReferenceMarkup(anchor)).toBe(anchor);
-    const doi =
-      'Bagci A.S. <a href="http://dx.doi.org/10.2118/113234-MS">doi: 10.2118/113234-MS.</a>';
-    expect(stripReferenceMarkup(doi)).toBe(doi);
+  it('writes a link’s address after its text so the href survives', () => {
+    expect(
+      stripReferenceMarkup(
+        'Preprint, <a href="http://arxiv.org/abs/1102.1113v1">arXiv:1102.1113v1</a>.',
+      ),
+    ).toBe('Preprint, arXiv:1102.1113v1 (http://arxiv.org/abs/1102.1113v1).');
+    expect(
+      stripReferenceMarkup(
+        'Bagci A.S. <a href="http://dx.doi.org/10.2118/113234-MS">doi: 10.2118/113234-MS.</a>',
+      ),
+    ).toBe('Bagci A.S. doi: 10.2118/113234-MS. (http://dx.doi.org/10.2118/113234-MS)');
   });
 
   /**
-   * And comes out where the deposit put the same address in the element's text — the common
-   * shape in a reference list, where a publisher links a citation to the URL it already prints.
+   * Not where the deposit put the same address in the element's text — the common shape in a reference list, where a publisher links a citation to the URL it already prints.
    */
-  it('removes a link tag whose text already carries the address', () => {
+  it('writes no address after a reference link whose text already carries it', () => {
     expect(
       stripReferenceMarkup(
         'WHO. <ext-link xlink:href="http://www.who.int/mediacentre/fs375/en/">http://www.who.int/mediacentre/fs375/en/</ext-link>.',
@@ -1724,7 +1721,7 @@ describe('stripReferenceMarkup', () => {
         '<p><mixed-citation publication-type="journal"><h3>References</h3><p>Bagci, A.S. 2008. SAGD. <a href="http://dx.doi.org/10.2118/113234-MS">doi: 10.2118/113234-MS.</a></p><p>Kisman, K.E. 1993. Steam Injection.</p></mixed-citation>',
       ),
     ).toBe(
-      'References Bagci, A.S. 2008. SAGD. <a href="http://dx.doi.org/10.2118/113234-MS">doi: 10.2118/113234-MS.</a> Kisman, K.E. 1993. Steam Injection.',
+      'References Bagci, A.S. 2008. SAGD. doi: 10.2118/113234-MS. (http://dx.doi.org/10.2118/113234-MS) Kisman, K.E. 1993. Steam Injection.',
     );
   });
 
@@ -1765,11 +1762,10 @@ describe('stripReferenceMarkup', () => {
   });
 
   /**
-   * The link exception holds at any nesting: inside an envelope every other name comes out
-   * unconditionally, while a link is still decided against its own text. An envelope settles
-   * that nothing inside it was typed by hand; it says nothing about where an address lives.
+   * The link rule holds at any nesting: an envelope settles that nothing inside it was typed by
+   * hand, and says nothing about where an address lives.
    */
-  it('decides a link inside a citation envelope on its own text', () => {
+  it('reads a link inside a citation envelope as any other', () => {
     expect(
       normalizeReferenceText(
         '<mixed-citation>Available from <uri>https://www.pcne.org/x.pdf</uri>. Accessed.</mixed-citation>',
@@ -1779,7 +1775,7 @@ describe('stripReferenceMarkup', () => {
       normalizeReferenceText(
         '<mixed-citation>WHO. <ext-link xlink:href="http://who.int/a/b">factsheet</ext-link>.</mixed-citation>',
       ),
-    ).toBe('WHO. <ext-link xlink:href="http://who.int/a/b">factsheet</ext-link>.');
+    ).toBe('WHO. factsheet (http://who.int/a/b).');
   });
 
   /** A displayed formula is a block boundary; an inline one and its TeX body join tight. */
@@ -2074,7 +2070,7 @@ describe('the JATS pass and the reference pass', () => {
       // A link keeps its tag, because the address lives in an attribute.
       [
         'Preprint, <a href="http://arxiv.org/abs/1102.1113v1">arXiv:1102.1113v1</a>.',
-        'Preprint, <a href="http://arxiv.org/abs/1102.1113v1">arXiv:1102.1113v1</a>.',
+        'Preprint, arXiv:1102.1113v1 (http://arxiv.org/abs/1102.1113v1).',
       ],
       // The content survivors: a bracket that is not shaped like a tag is not markup, anywhere.
       [
@@ -2200,32 +2196,35 @@ describe('the JATS pass and the reference pass', () => {
       inline: ['a X c', 'a. X.c'],
       smallCaps: ['a Xc', 'a. X.c'],
       block: ['a X c', 'a. X .c'],
-      keep: ['a<n>X</n>c', 'a.<n>X</n>.c'],
+      link: ['a X (https://example.org/x) c', 'a. X (https://example.org/x).c'],
     };
     for (const [name, verdict] of ELEMENT_VERDICTS) {
       const behavior = SMALL_CAPS_NAMES.has(name) ? 'smallCaps' : verdict;
       const [tight, spaced] = joined[behavior] as [string, string];
-      /**
-       * A `keep` name is a link element, and it keeps its tags only while its `href` holds an
-       * address its text does not. The probe hands it one, so what is measured is the verdict
-       * rather than the absence of an attribute; the conditional half is pinned on its own.
-       */
-      const open =
-        verdict === 'keep' ? `<${name} href="https://example.org/${name}/deep">` : `<${name}>`;
-      const expand = (s: string) => s.replaceAll('<n>', open).replaceAll('</n>', `</${name}>`);
+      const open = verdict === 'link' ? `<${name} href="https://example.org/x">` : `<${name}>`;
       for (const pass of [normalizeMarkupText, normalizeReferenceText]) {
-        expect(pass(`a${open}X</${name}>c`), `${name} (${verdict})`).toBe(expand(tight));
-        expect(pass(`a.${open}X</${name}>.c`), `${name} (${verdict})`).toBe(expand(spaced));
+        expect(pass(`a${open}X</${name}>c`), `${name} (${verdict})`).toBe(tight);
+        expect(pass(`a.${open}X</${name}>.c`), `${name} (${verdict})`).toBe(spaced);
       }
     }
   });
 
+  /** A publisher can set the point of a number in italics, as `10.1007/jhep12(2020)119` does. */
+  it('keeps a decimal number whole across a tag, and a year apart from the volume after it', () => {
+    for (const pass of [normalizeMarkupText, normalizeReferenceText]) {
+      expect(pass('below 0<italic>.</italic>12 eV (8%, 3.<italic>8</italic>%)')).toBe(
+        'below 0.12 eV (8%, 3.8%)',
+      );
+      expect(pass('J. Appl. Phys. 1986.<b>49</b>, 1')).toBe('J. Appl. Phys. 1986. 49, 1');
+      expect(pass('J. Appl. Phys.<b>49</b>, 1')).toBe('J. Appl. Phys. 49, 1');
+    }
+  });
+
   /**
-   * The whole of the link rule, driven on both surfaces because both read it. A link element is
-   * the one class decided per occurrence rather than per name: its tags come out exactly when
-   * removing them cannot cost the reader the address, and stay whenever it can.
+   * The whole of the link rule, driven on both surfaces because both read it: the tags come out,
+   * and the address is written wherever removing them would cost the reader it.
    */
-  it('removes a link element only where its address survives without the tag', () => {
+  it('writes a link’s address wherever its text does not carry it', () => {
     /** Cases where nothing is at risk, so the tags come out as a word boundary. */
     const removed: Array<[string, string]> = [
       // The text repeats the href verbatim — an accession, a registration, a bare URL.
@@ -2275,38 +2274,56 @@ describe('the JATS pass and the reference pass', () => {
     ];
 
     /** Cases where the href addresses something the text does not name. */
-    const kept = [
+    const written: Array<[string, string]> = [
       // The path behind a bare host is exactly what identifies the record.
-      'URL: <ext-link ext-link-type="uri" xlink:href="https://clinicaltrials.gov/ct2/show/NCT02196038">https://clinicaltrials.gov/</ext-link>;',
+      [
+        'URL: <ext-link ext-link-type="uri" xlink:href="https://clinicaltrials.gov/ct2/show/NCT02196038">https://clinicaltrials.gov/</ext-link>;',
+        'URL: https://clinicaltrials.gov/ (https://clinicaltrials.gov/ct2/show/NCT02196038);',
+      ],
       // A hyperlinked taxon or gene name: the text names the thing, the href addresses it.
-      '<ext-link xlink:href="https://lpsn.dsmz.de/genus/haloactinopolyspora">Haloactinopolyspora</ext-link>',
-      '<ext-link xlink:href="http://www.uniprot.org/uniprot/P12643">BMP-2</ext-link>',
+      [
+        '<ext-link xlink:href="http://www.uniprot.org/uniprot/P12643">BMP-2</ext-link>',
+        'BMP-2 (http://www.uniprot.org/uniprot/P12643)',
+      ],
+      // A publisher that sets every hyphen of a DOI as U+2010 leaves the usable one in the href.
+      [
+        '<ext-link xlink:href="https://doi.org/10.1111/j.1365-2141.2008.07134.x">https://doi.org/10.1111/j.1365\u20102141.2008.07134.x</ext-link>.',
+        'https://doi.org/10.1111/j.1365\u20102141.2008.07134.x (https://doi.org/10.1111/j.1365-2141.2008.07134.x).',
+      ],
       // `www.` is a DNS label and a trailing slash is a path, so neither is a difference the
       // comparison forgives — the text has to carry the host and path it is given.
-      'at <ext-link xlink:href="https://www.example.org/a">example.org/a</ext-link>.',
-      'at <ext-link xlink:href="https://example.org/a/">example.org/a</ext-link>.',
+      [
+        'at <ext-link xlink:href="https://www.example.org/a">example.org/a</ext-link>.',
+        'at example.org/a (https://www.example.org/a).',
+      ],
+      [
+        'at <ext-link xlink:href="https://example.org/a/">example.org/a</ext-link>.',
+        'at example.org/a (https://example.org/a/).',
+      ],
       // Nor is a resolver host: `doi.org` is part of the address, not a prefix to be assumed.
-      'see <a href="https://doi.org/10.1002/cssc.201600243">10.1002/cssc.201600243</a>.',
-      // A self-closing link wraps no text, so nothing there can carry the address.
-      'Source <ext-link xlink:href="https://example.org/a" />.',
-      // An element the deposit never closes: its text cannot be seen, so it is not judged.
-      'Source <ext-link xlink:href="https://example.org/a">unterminated',
+      [
+        'see <a href="https://doi.org/10.1002/cssc.201600243">10.1002/cssc.201600243</a>.',
+        'see 10.1002/cssc.201600243 (https://doi.org/10.1002/cssc.201600243).',
+      ],
+      // The word after a link is a word of its own.
+      ['on <a href="http://z.us/">Zoom</a>today', 'on Zoom (http://z.us/) today'],
+      // A link that wraps no text is its address.
+      ['Source <ext-link xlink:href="https://example.org/a" />.', 'Source https://example.org/a.'],
+      ['Source<uri xlink:href="https://example.org/a"></uri>.', 'Source https://example.org/a.'],
+      ['at<uri xlink:href="https://example.org/a"></uri>today', 'at https://example.org/a today'],
+      [
+        'Source <ext-link xlink:href="https://example.org/a">unterminated',
+        'Source https://example.org/a unterminated',
+      ],
+      ['a <a href="#x">B</a> c <a href="https://e.org/z">d', 'a B c https://e.org/z d'],
     ];
 
-    // A link the deposit never closes does not settle the ones before it. Recording the name
-    // as unclosed is what keeps the scan for a closing tag from running once per opener, and
-    // it is sound only because tags are visited left to right.
-    expect(normalizeMarkupText('a <a href="#x">B</a> c <a href="https://e.org/z">d')).toBe(
-      'a B c <a href="https://e.org/z">d',
-    );
+    /** A bare name nothing pairs with holds no address, and can be a word somebody bracketed. */
+    const kept = ['slip along <a> in ice', 'no opener</a> here'];
 
-    for (const [raw, expected] of removed) {
-      expect(normalizeMarkupText(raw), `JATS pass on ${raw}`).toBe(expected);
-      expect(normalizeReferenceText(raw), `reference pass on ${raw}`).toBe(expected);
-    }
-    for (const raw of kept) {
-      expect(normalizeMarkupText(raw), `JATS pass on ${raw}`).toBe(raw);
-      expect(normalizeReferenceText(raw), `reference pass on ${raw}`).toBe(raw);
+    for (const [raw, expected] of [...removed, ...written, ...kept.map((raw) => [raw, raw])]) {
+      expect(normalizeMarkupText(raw as string), `JATS pass on ${raw}`).toBe(expected);
+      expect(normalizeReferenceText(raw as string), `reference pass on ${raw}`).toBe(expected);
     }
   });
 

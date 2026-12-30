@@ -233,8 +233,8 @@ describe('getReferencesTool', () => {
     expect(result.references[0]?.unstructured).toContain(
       '<http://faostat.fao.org/site/291/default.aspx>',
     );
-    expect(result.references[1]?.unstructured).toContain(
-      '<a href="http://arxiv.org/abs/1102.1113v1" target="_blank">',
+    expect(result.references[1]?.unstructured).toBe(
+      'Preprint, arXiv:1102.1113v1 (http://arxiv.org/abs/1102.1113v1).',
     );
     expect(result.references[2]?.unstructured).toContain('<www.ecfr.gov>');
     // A `<uri>` with no attribute holds nothing a reader can lose, so its tags come out and
@@ -335,7 +335,7 @@ describe('getReferencesTool', () => {
    * address the keep exists to protect, lost on exactly the occurrences the rule works hardest
    * to preserve.
    */
-  it('carries a kept link and a bracketed URL onto content[] whole', async () => {
+  it('carries a link’s address and a bracketed URL onto content[] whole', async () => {
     const ctx = createMockContext({ errors: getReferencesTool.errors });
     mockGetWork.mockResolvedValue({
       DOI: '10.3934/dcds.2013.33.2211',
@@ -353,10 +353,9 @@ describe('getReferencesTool', () => {
     const result = await getReferencesTool.handler(input, ctx);
     const text = blockText(getReferencesTool.format!(result)[0]);
 
-    expect(result.references[0]?.unstructured).toContain(
-      '<a href="http://arxiv.org/abs/1102.1113v1">',
-    );
-    expect(text).toContain('\\<a href="http://arxiv.org/abs/1102.1113v1">arXiv:1102.1113v1\\</a>');
+    const written = 'Preprint, arXiv:1102.1113v1 (http://arxiv.org/abs/1102.1113v1).';
+    expect(result.references[0]?.unstructured).toBe(written);
+    expect(text).toContain(written);
     expect(text).toContain('\\<http://faostat.fao.org/site/291/default.aspx>');
   });
 

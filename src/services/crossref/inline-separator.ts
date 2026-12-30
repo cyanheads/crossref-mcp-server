@@ -32,6 +32,15 @@ const WORD_CHAR = /[\p{L}\p{N}]/u;
 const SENTENCE_END = /[.:?!]/;
 
 /**
+ * A decimal point, with the whole part before it, which a tag can stand between. Four digits are
+ * more likely a year, which a reference puts a point after (`1986.<b>49</b>`).
+ */
+const DECIMAL_POINT = /(?<!\d)\d{1,3}(?:<[^<>]*>)?\.$/;
+
+/** How far back from the point `DECIMAL_POINT` is read, which bounds what each tag costs. */
+const DECIMAL_REACH = 40;
+
+/**
  * A word boundary leaves a space only where the text would otherwise run together: between two
  * word characters, or where a sentence ends and the next word begins. `start` and `end` are the
  * offsets of what is removed.
@@ -40,11 +49,20 @@ const SENTENCE_END = /[.:?!]/;
  * a stray space before it. The second is why a heading a publisher marks with `<bold>` rather
  * than `<title>` keeps the space that separates it from the sentence before —
  * `…effectiveness of MOC.<bold>Methods</bold>` is two sentences, not one word. Only a following
- * word character earns the space, so a tag between a period and a bracket still closes up.
+ * word character earns the space, so a tag between a period and a bracket still closes up. A
+ * digit after a decimal point is the rest of the number (`0<i>.</i>12 eV`), not a new sentence.
  */
 function separateWords(text: string, start: number, end: number): string {
   const before = text.charAt(start - 1);
-  if (!WORD_CHAR.test(text.charAt(end))) return '';
+  const after = text.charAt(end);
+  if (!WORD_CHAR.test(after)) return '';
+  if (
+    before === '.' &&
+    /\d/.test(after) &&
+    DECIMAL_POINT.test(text.slice(Math.max(0, start - DECIMAL_REACH), start))
+  ) {
+    return '';
+  }
   return WORD_CHAR.test(before) || SENTENCE_END.test(before) ? ' ' : '';
 }
 

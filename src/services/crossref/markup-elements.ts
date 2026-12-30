@@ -6,17 +6,13 @@
  */
 
 /**
- * What removing an element does to the text around it — or, for `keep`, that the bracket does
- * not come out on the element name alone. An unrecognized name is `keep` on the reference
- * surface because it is presumed to be content; a link element is `keep` until its own text is
- * checked for the address its `href` carries.
+ * What removing an element does to the text around it. An unrecognized name is `keep` on the
+ * reference surface, where it is presumed to be content. A `link` is a word boundary like an
+ * `inline` element, and its address is written out where its text does not carry it.
  */
-export type Verdict = 'tight' | 'inline' | 'block' | 'keep';
+export type Verdict = 'tight' | 'inline' | 'block' | 'link' | 'keep';
 
-/**
- * Elements that can carry an address in an attribute. Their tags come out only when the
- * element's own text already carries that address — see `linkAddressSurvives` in `markup-text`.
- */
+/** Elements that can carry an address in an attribute — see `linkTags` in `link-text`. */
 export const LINK_ELEMENTS = ['ext-link', 'uri', 'a'];
 
 /**
@@ -85,7 +81,7 @@ export const TIGHT_ELEMENTS = [
  * than asserting that a name is present and leaving the behavior unpinned.
  */
 export const ELEMENT_VERDICTS = new Map<string, Verdict>([
-  ...LINK_ELEMENTS.map((name) => [name, 'keep'] as const),
+  ...LINK_ELEMENTS.map((name) => [name, 'link'] as const),
   ...TIGHT_ELEMENTS.map((name) => [name, 'tight'] as const),
   ...INLINE_ELEMENTS.map((name) => [name, 'inline'] as const),
   ...BLOCK_ELEMENTS.map((name) => [name, 'block'] as const),

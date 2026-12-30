@@ -122,27 +122,27 @@ describe('markup region matching on openers that never close', () => {
 });
 
 /**
- * A link element's tags come out only where its own text already carries its address, and that
- * text runs from the opener to the first closer of its name, with any markup inside it removed
- * and whitespace collapsed. Every opener before one closer reads a piece of the same text.
+ * A link's address is written after its text unless that text already carries it. The text runs
+ * from the opener to the first closer of its name, with any markup inside it removed and
+ * whitespace collapsed. An opener another of its name follows first wraps no text.
  */
 describe('the text a link element is checked against', () => {
-  it('reads to the first closer of its name, across any opener of the same name inside it', () => {
+  it('reads to the first closer of its name, and gives an opener before another its address alone', () => {
     expect(
       bothPasses('<a href="https://x.org/B">A <a href="https://y.org/">x.org/B</a> C</a>'),
     ).toEqual([
-      'A <a href="https://y.org/">x.org/B C</a>',
-      'A <a href="https://y.org/">x.org/B C</a>',
+      'https://x.org/B A x.org/B (https://y.org/) C</a>',
+      'https://x.org/B A x.org/B (https://y.org/) C</a>',
     ]);
     expect(
       bothPasses('<a href="https://y.org/">A <a href="https://x.org/q">B y.org/</a> C</a>'),
     ).toEqual([
-      'A <a href="https://x.org/q">B y.org/ C</a>',
-      'A <a href="https://x.org/q">B y.org/ C</a>',
+      'https://y.org/ A B y.org/ (https://x.org/q) C</a>',
+      'https://y.org/ A B y.org/ (https://x.org/q) C</a>',
     ]);
     expect(bothPasses('<uri href="p1">q <uri href="p2">p1 <uri href="p3">p2</uri> end')).toEqual([
-      'q p1 <uri href="p3">p2 end',
-      'q p1 <uri href="p3">p2 end',
+      'p1 q p2 p1 p2 (p3) end',
+      'p1 q p2 p1 p2 (p3) end',
     ]);
   });
 
@@ -165,8 +165,7 @@ describe('the text a link element is checked against', () => {
     ]);
   });
 
-  /** A `<` runs to the next `>` whatever lies between, and one no `>` follows is text. */
-  it('treats a bracket inside it as markup only up to the next `>`', () => {
+  it('reads past a bracket inside it that opens no tag', () => {
     expect(
       bothPasses('<ext-link xlink:href="https://a.org/x">https://a.org/x <<b> tail</ext-link>'),
     ).toEqual(['https://a.org/x < tail', 'https://a.org/x < tail']);
@@ -181,8 +180,8 @@ describe('the text a link element is checked against', () => {
         '<a href="https://www.fasebj.org">www.fasebj.org</a> and <a href="https://z.org/p">z.org</a>',
       ),
     ).toEqual([
-      'www.fasebj.org and <a href="https://z.org/p">z.org</a>',
-      'www.fasebj.org and <a href="https://z.org/p">z.org</a>',
+      'www.fasebj.org and z.org (https://z.org/p)',
+      'www.fasebj.org and z.org (https://z.org/p)',
     ]);
   });
 });

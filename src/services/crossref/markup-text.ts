@@ -8,8 +8,8 @@
  * recognizable as markup, by its shape, by sitting inside a markup region, or by its element
  * name — and they differ in two things: what an unrecognized element name means, and whether a
  * tag escaped into the text (`&lt;p&gt;`) can be markup, which only the JATS pass allows. A link
- * element is the one class settled per occurrence instead of per name, since its tags may come
- * out only where its own text already carries the address its `href` holds; an `<alternatives>`
+ * is the one class settled per occurrence instead of per name, since its address is written into
+ * the text where the link's own text does not carry it; an `<alternatives>`
  * wrapper is the one region that selects rather than strips, keeping the first of the encodings
  * it holds so one expression does not reach the reader twice and leaving the block boundary a
  * formula leaves, whichever encoding it kept; a MathML formula is the one region that is read
@@ -30,7 +30,7 @@
 import { type OutlineMark, outlineRecorder, readOutline } from './abstract-outline.js';
 import { decodeHtmlEntities, lowerEscapedReferences } from './html-entities.js';
 import { inlineSeparators, type Tag } from './inline-separator.js';
-import { type LinkText, linkTextReader } from './link-text.js';
+import { type LinkTag, linkTags } from './link-text.js';
 import {
   ELEMENT_VERDICTS,
   INLINE_ELEMENTS,
@@ -272,82 +272,6 @@ function replaceRegions(
     opener.lastIndex = resume;
   }
   return result + text.slice(resume);
-}
-
-/**
- * The address a link element carries: `href`, or the `xlink:href` a JATS deposit spells it as.
- * Any namespace prefix is admitted; a longer attribute name that merely ends in `href` is not,
- * since the leading `\s` and the optional prefix leave nothing for the rest of it to match.
- */
-const HREF_ATTRIBUTE = /\s(?:[A-Za-z][\w.-]*:)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>"']+))/i;
-
-/**
- * The transport prefix of an address — `https://`, `ftp://`, `mailto:`, `doi:`. It says how to
- * fetch the resource; everything after it is what gets fetched.
- */
-const URI_SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:(?:\/\/)?/;
-
-/**
- * The closing tag of each link element, in any namespace spelling. Global rather than plain so
- * the search can start at the opening tag through `lastIndex` and read the rest of the string
- * in place — the alternative copies everything after every link element just to find its end.
- * `linkTextReader` reads each link's text up to the first of these after it.
- */
-const LINK_CLOSERS: ReadonlyMap<string, RegExp> = new Map(
-  LINK_ELEMENTS.map(
-    (name) => [name, new RegExp(String.raw`</(?:[A-Za-z][\w.-]*:)?${name}\s*>`, 'gi')] as const,
-  ),
-);
-
-/**
- * `LINK_CLOSERS` escaped, for the text of an escaped link. The name is matched in any letter
- * case by class rather than by the `i` flag, which would also admit `&LT;`, a spelling
- * `ESCAPED_TAG_SOURCE` does not read as a tag.
- */
-const ESCAPED_LINK_CLOSERS: ReadonlyMap<string, RegExp> = new Map(
-  LINK_ELEMENTS.map((name) => {
-    const anyCase = name.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
-    return [
-      name,
-      new RegExp(String.raw`&lt;/(?:[A-Za-z][\w.-]*:)?${anyCase}\s*&gt;`, 'g'),
-    ] as const;
-  }),
-);
-
-/**
- * Whether a link element's tags can come out without costing the reader its address.
- *
- * A link is kept because its address lives in an attribute, where removing the tag deletes it.
- * That premise has to be checked rather than assumed: a structured abstract deposits a URL, an
- * accession, or a trial registration as the element's *text* and repeats it in the `href`, and
- * there the tag protects nothing while putting a namespace-bearing XML tag in the middle of an
- * abstract. Three ways the address is safe:
- *
- * 1. **No attribute.** Nothing of the element's value lives in one, so nothing can be lost —
- *    a `<uri>` deposited around a bare URL, or an `<a>` carrying only a `name`.
- * 2. **Nothing outside the deposit is addressed.** An empty `href`, or one that is a bare
- *    fragment (`#b1`), names a place inside the publisher's own XML. That document is not
- *    something the reader has, so the fragment resolves to nothing and preserves nothing.
- * 3. **The text already carries it.** The element's own text contains the `href`, either
- *    verbatim or less its scheme.
- *
- * The scheme is the only difference the comparison forgives, and the line is deliberate. Losing
- * `http://` in front of `www.fasebj.org` costs the reader nothing they cannot supply; losing the
- * `/ct2/show/NCT02196038` behind `https://clinicaltrials.gov/` costs them the thing being
- * addressed, which is the failure the rule exists to prevent. Every looser comparison — treating
- * `www.` as optional, ignoring a trailing slash, decoding percent-escapes, resolving a DOI
- * through its resolver host — asserts that two different strings name the same resource, and
- * each such assertion is a way for the identifying part of an address to go missing. Every
- * tighter one (equality rather than containment) keeps the tag whenever the deposit wraps a
- * sentence around the URL, which protects nothing.
- */
-function linkAddressSurvives(openTag: string, text: LinkText): boolean {
-  const attribute = HREF_ATTRIBUTE.exec(openTag);
-  const href = (attribute?.[1] ?? attribute?.[2] ?? attribute?.[3] ?? '').trim();
-  if (href === '' || href.startsWith('#')) return true;
-  if (text.includes(href)) return true;
-  const target = href.replace(URI_SCHEME, '');
-  return target !== '' && target !== href && text.includes(target);
 }
 
 /**
@@ -612,6 +536,22 @@ function settleEscapedTwice(text: string): string | undefined {
   return lowered === text ? undefined : settleEscapedTags(lowered);
 }
 
+/** Where any tag of a link element begins, deposited or escaped. */
+const LINK_TAG_START = new RegExp(
+  String.raw`(?:<|&lt;)/?(?:[A-Za-z][\w.-]*:)?(?:${LINK_ELEMENTS.join('|')})\b`,
+  'i',
+);
+
+/** The link tags among the tags `pattern` finds in `text`, in document order. */
+function* linksIn(text: string, pattern: RegExp): Generator<LinkTag> {
+  for (const match of text.matchAll(pattern)) {
+    const tag = tagOf(match.slice(1));
+    if (tag && LINK_ELEMENTS.includes(tag.name)) {
+      yield { offset: match.index, source: match[0], tag };
+    }
+  }
+}
+
 /**
  * Classify every well-formed tag in a string and remove the ones this surface recognizes as
  * markup, leaving the separator its class calls for. `surface` says what a name on none of the
@@ -625,10 +565,9 @@ function settleEscapedTwice(text: string): string | undefined {
  * attribute-free `</span>` matches the shape on its own. A lone closer has no claim to being a
  * tag beyond an opener that this pass already declined to treat as one.
  *
- * A link element is the one class decided per occurrence rather than per name: its opening tag
- * comes out, as a word boundary, only where its own text already carries the address, and its
- * closing tag follows the opener on the same bookkeeping as every other element. A self-closing
- * link wraps no text at all, so nothing there can carry the address.
+ * A link element is the one class decided per occurrence rather than per name, since its address
+ * lives in an attribute: its tags come out as a word boundary, and the address is written out
+ * where the link's own text does not carry it (`linkTags`).
  *
  * Given `outline`, the pass also appends to it, in document order, where the structure it removed
  * sits in what it returns — see `OutlineMark`. The offsets are counted as the tags are replaced, so
@@ -636,8 +575,8 @@ function settleEscapedTwice(text: string): string | undefined {
  *
  * Where the surface reads escaped markup and the field holds some, every escaped tag left after
  * `settleEscapedTags` is markup and comes out with its class's separator, closed or not, pairing
- * only with escaped tags: the deposited bookkeeping — which openers came out, which links have no
- * closer, the outline — never sees one, so neither kind of tag can close the other. Each `&amp;`
+ * only with escaped tags: the deposited bookkeeping — which openers came out, the outline — never
+ * sees one, so neither kind of tag can close the other. Each `&amp;`
  * in the text becomes `&`: the HTML the deposit escaped wrote `&nbsp;`, and the decode that
  * follows the strip resolves it. A field holding none as deposited is settled once more one
  * level down (`settleEscapedTwice`), and where that finds markup the lowered field is what
@@ -652,71 +591,28 @@ function stripTags(text: string, surface: Surface, outline?: OutlineMark[]): str
   /** How many openers of each name came out and are not yet closed. */
   const removed = new Map<string, number>();
   const inlineSeparator = inlineSeparators(text);
-  /** The separator removing a tag leaves — see `stripMarkup`. A link's tags come out as inline. */
-  const separatorFor = (verdict: Verdict, source: string, tag: Tag, offset: number): string => {
-    if (verdict === 'tight') return '';
-    if (verdict === 'block') return ' ';
-    return inlineSeparator(source, tag, offset);
-  };
-  /**
-   * Link names whose closing tag is already known to be absent from the rest of the string.
-   * The scan for one runs to the end when there is none, and tags are visited left to right,
-   * so a name that failed once cannot succeed later — recording it is what keeps a field
-   * packed with unterminated openers from costing a full scan apiece. The escaped set is the
-   * same record for escaped links.
-   */
-  const unclosed = new Set<string>();
-  const escapedUnclosed = new Set<string>();
-  const linkText = linkTextReader(text, LINK_CLOSERS);
-  const escapedLinkText = linkTextReader(text, ESCAPED_LINK_CLOSERS);
-  /** Per escaped link name, whether each escaped opener still open kept its tags. */
-  const escapedLinks = new Map<string, boolean[]>();
-  const stripEscaped = (source: string, tag: Tag, offset: number): string => {
-    const { close, name, selfClose } = tag;
-    const verdict = ELEMENT_VERDICTS.get(name) ?? surface.unlisted;
-    if (verdict === 'keep') {
-      const open = escapedLinks.get(name) ?? [];
-      escapedLinks.set(name, open);
-      if (close) {
-        if (open.pop()) return source;
-      } else if (selfClose || escapedUnclosed.has(name)) {
-        return source;
-      } else {
-        const inner = escapedLinkText(offset + source.length, name);
-        if (inner === undefined) {
-          escapedUnclosed.add(name);
-          return source;
-        }
-        const deposited = `<${source.slice('&lt;'.length, -'&gt;'.length).replaceAll('&quot;', '"')}>`;
-        const kept = !linkAddressSurvives(deposited, inner);
-        open.push(kept);
-        if (kept) return source;
-      }
-    }
-    return separatorFor(verdict, source, tag, offset);
-  };
-  const strip = (source: string, tag: Tag, offset: number): string => {
-    const { close, name, selfClose } = tag;
-    const verdict = ELEMENT_VERDICTS.get(name) ?? surface.unlisted;
-    const open = removed.get(name) ?? 0;
-    if (close) {
-      if (open === 0) return source;
-      removed.set(name, open - 1);
-    } else {
-      if (verdict === 'keep') {
-        if (selfClose || unclosed.has(name)) return source;
-        const inner = linkText(offset + source.length, name);
-        if (inner === undefined) {
-          unclosed.add(name);
-          return source;
-        }
-        if (!linkAddressSurvives(source, inner)) return source;
-      }
-      if (!selfClose) removed.set(name, open + 1);
-    }
-    return separatorFor(verdict, source, tag, offset);
-  };
   const pattern = escaped ? ANY_TAG_OR_AMPERSAND : TAG;
+  const links = LINK_TAG_START.test(text) ? linkTags(text, linksIn(text, pattern)) : undefined;
+  const strip = (source: string, tag: Tag, offset: number): string => {
+    const { close, escaped: isEscaped, name, selfClose } = tag;
+    const verdict = ELEMENT_VERDICTS.get(name) ?? surface.unlisted;
+    if (verdict === 'link') {
+      const written = links?.get(offset);
+      return written === '' ? inlineSeparator(source, tag, offset) : (written ?? source);
+    }
+    if (!isEscaped) {
+      const open = removed.get(name) ?? 0;
+      if (close) {
+        if (open === 0) return source;
+        removed.set(name, open - 1);
+      } else {
+        if (verdict === 'keep') return source;
+        if (!selfClose) removed.set(name, open + 1);
+      }
+    }
+    if (verdict === 'tight') return '';
+    return verdict === 'block' ? ' ' : inlineSeparator(source, tag, offset);
+  };
   /** A match's replacement, and the tag it was, if it was one rather than an `&amp;`. */
   const replace = (
     match: string,
@@ -725,8 +621,7 @@ function stripTags(text: string, surface: Surface, outline?: OutlineMark[]): str
     const offset = rest.at(-2) as number;
     const tag = tagOf(rest.slice(0, -2) as Array<string | undefined>);
     if (!tag) return { out: '&', tag, offset };
-    const out = (tag.escaped ? stripEscaped : strip)(match, tag, offset);
-    return { out, tag, offset };
+    return { out: strip(match, tag, offset), tag, offset };
   };
   if (!outline) return text.replace(pattern, (match: string, ...rest) => replace(match, rest).out);
   // How much longer the output is than the input, up to the tag being replaced.
@@ -772,9 +667,8 @@ function stripTags(text: string, surface: Surface, outline?: OutlineMark[]): str
  *    `MOC.<bold>Methods</bold>` does not. Small caps leave none inside a word either
  *    (`<scp>G</scp>od`) — see `inline-separator`. Block elements always leave a space,
  *    because the text before one ends in a period rather than a word character and two citations
- *    packed into one field must not run together. Link elements are the one class decided per
- *    occurrence rather than per name, because what a removed `<a href>` costs depends on where
- *    its address is: see `linkAddressSurvives`.
+ *    packed into one field must not run together. A link is decided per occurrence, because what
+ *    a removed `<a href>` costs depends on where its address is: see `linkTags`.
  *
  * The surfaces differ in two things — what an unrecognized element name means, and whether a tag
  * escaped into the text can be markup — and they differ there because the two fields are not the
