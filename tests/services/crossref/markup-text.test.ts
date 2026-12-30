@@ -1093,12 +1093,12 @@ describe('escaped markup on the JATS surface', () => {
     ],
     ['See &lt;a href="http://www.fasebj.org"&gt;www.fasebj.org&lt;/a&gt;.', 'See www.fasebj.org.'],
     ['see &lt;a href="#s2"&gt;Methods&lt;/a&gt;', 'see Methods'],
-    // The href addresses more than the text names, so the tags stay, closer and all.
+    // The href addresses more than the text names, so the address is written after it.
     [
       'on &lt;a href="http://www.zoom.us/"&gt;Zoom&lt;/a&gt; and &lt;i&gt;x&lt;/i&gt;',
       'on Zoom (http://www.zoom.us/) and x',
     ],
-    // A kept link's closer stays with it; an unpaired escaped closer of a link name comes out.
+    // An unpaired escaped closer of a link name comes out, and closes no link after it.
     [
       '&lt;/a&gt;&lt;a href="https://e.org/z"&gt;d&lt;/a&gt; then &lt;a href="#x"&gt;e&lt;/a&gt;',
       'd (https://e.org/z) then e',
@@ -1490,7 +1490,8 @@ describe('stripReferenceMarkup', () => {
   });
 
   /**
-   * Not where the deposit put the same address in the element's text — the common shape in a reference list, where a publisher links a citation to the URL it already prints.
+   * The common shape in a reference list: a publisher links a citation to the URL it already
+   * prints, so the element's text and its `href` hold the same address.
    */
   it('writes no address after a reference link whose text already carries it', () => {
     expect(
@@ -2067,7 +2068,7 @@ describe('the JATS pass and the reference pass', () => {
       // Block elements always separate.
       ['<p>One citation.</p><p>Another.</p>', 'One citation. Another.'],
       ['Torino: Politecnico, 2019<refersplit />', 'Torino: Politecnico, 2019'],
-      // A link keeps its tag, because the address lives in an attribute.
+      // A link's address lives in an attribute, so it is written out as the tags go.
       [
         'Preprint, <a href="http://arxiv.org/abs/1102.1113v1">arXiv:1102.1113v1</a>.',
         'Preprint, arXiv:1102.1113v1 (http://arxiv.org/abs/1102.1113v1).',

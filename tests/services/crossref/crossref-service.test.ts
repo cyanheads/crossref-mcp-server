@@ -283,6 +283,30 @@ describe('CrossrefService', () => {
     }
   });
 
+  /** Read as a record, each would answer that the DOI, member, or prefix does not exist. */
+  it.each<[string, unknown]>([
+    ['no message', { status: 'ok' }],
+    ['a null message', { status: 'ok', message: null }],
+    ['a message that is text', { status: 'ok', message: 'Resource not found.' }],
+  ])('fails a lookup whose body has %s as malformed, after one request', async (_, body) => {
+    serve(body);
+
+    const reads = [
+      () => service.getWork('10.1038/nature12373', createMockContext()),
+      () => service.getMember(78, createMockContext()),
+      () => service.getPrefix('10.1038', createMockContext()),
+      () => service.searchJournals({ issn: '0028-0836' }, createMockContext()),
+      () => service.searchFunders({ funderDoi: '100000001' }, createMockContext()),
+    ];
+    for (const [index, read] of reads.entries()) {
+      await expect(read()).rejects.toMatchObject({
+        message: 'Crossref returned HTTP 200 with a body that is not a record.',
+        data: { reason: 'malformed_response' },
+      });
+      expect(http.calls).toHaveLength(index + 1);
+    }
+  });
+
   describe('a filter too long with its added spellings', () => {
     /** Answer as Crossref's web server does: 414 past `limit` characters of path and query. */
     const serveUpTo = (limit: number) =>

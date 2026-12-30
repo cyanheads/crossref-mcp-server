@@ -250,9 +250,9 @@ describe('getReferencesTool', () => {
   /**
    * Three deposits the allow-list did not name at first: a styling span, the Elsevier and IEEE
    * spelling of a subscript, and a whole JATS citation deposited into a free-text field. None
-   * carries anything in an attribute, so the constraint that keeps a link's tag in place does
-   * not argue for keeping these. Values as deposited on 10.1016/j.crvi.2009.11.007 ref[8],
-   * 10.1109/77.621808 ref[3], and 10.2118/198370-ru ref[0].
+   * carries a value in an attribute, so nothing of these is written out as a link's address is.
+   * Values as deposited on 10.1016/j.crvi.2009.11.007 ref[8], 10.1109/77.621808 ref[3], and
+   * 10.2118/198370-ru ref[0].
    */
   it('strips styling spans, the inf subscript, and a structured citation envelope', async () => {
     const ctx = createMockContext({ errors: getReferencesTool.errors });
@@ -330,10 +330,8 @@ describe('getReferencesTool', () => {
   });
 
   /**
-   * What a deliberately-kept bracket looks like to a Markdown reader: the whole tag, address
-   * included. Left raw, a renderer consumes `<a …>` and shows `arXiv:1102.1113v1` alone — the
-   * address the keep exists to protect, lost on exactly the occurrences the rule works hardest
-   * to preserve.
+   * What a Markdown reader sees of an address: the one a link held in its `href`, written as text,
+   * and one deposited between angle brackets, which a renderer would take for a tag if left raw.
    */
   it('carries a link’s address and a bracketed URL onto content[] whole', async () => {
     const ctx = createMockContext({ errors: getReferencesTool.errors });

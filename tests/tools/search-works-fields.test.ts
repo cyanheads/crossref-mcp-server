@@ -1716,10 +1716,10 @@ describe('crossref_search_works contributors', () => {
 });
 
 /**
- * The people of a row as they were returned before contributors, roles, and `authorDetails`, both
- * surfaces, by record: the file was written by that code and is never regenerated. The captured
- * records hold ORCIDs, affiliations, a cut author list, and editor lists; the deposited ones hold
- * what no captured record does.
+ * The people of a row as 0.7.0 returned them, with the name suffixes it dropped, both surfaces, by
+ * record: what a caller who asks for no `authorDetails` still gets. The file is never regenerated.
+ * The captured records hold ORCIDs, affiliations, a cut author list, and editor lists; the deposited
+ * ones hold what no captured record does.
  */
 describe('crossref_search_works people named alone', () => {
   const PEOPLE = [

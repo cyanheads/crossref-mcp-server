@@ -186,6 +186,24 @@ describe('crossref_get_member by name', () => {
     },
   );
 
+  /** The society's record holds 13 components, and a component has no issued date to count it by. */
+  it('says nothing of the kind of a member whose works all lack an issued date', async () => {
+    const mammalogists = {
+      ...member(1219, 'American Society of Mammalogists (ASM)', 0),
+      'counts-type': { all: { component: 13 }, current: {}, backfile: {} },
+    };
+    http.route({ match: at('/members/1219'), respond: () => singleRecord(mammalogists) });
+
+    const result = await run({ member_id: 1219 });
+
+    expect(result.structuredContent).toEqual({
+      id: 1219,
+      primaryName: 'American Society of Mammalogists (ASM)',
+      counts: { totalDois: 0 },
+      worksByType: [{ type: 'component', count: 13 }],
+    });
+  });
+
   it('names a member bearing the exact name below the ones it lists', async () => {
     const press = Array.from({ length: 20 }, (_, i) => member(i + 1, `University Press ${i}`, 1));
     const exact = member(900, 'Institute Press (IP)', 12, ['Institute Press (IP)', 'The Press']);
