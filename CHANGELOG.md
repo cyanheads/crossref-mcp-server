@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.7.1](changelog/0.7.x/0.7.1.md) — 2026-12-29
+
+Names peer reviewers and thesis chairs again, finds a publisher by name, shows each author's ORCID and affiliation in search results, and returns what a dataset is. A record Crossref sends with no publisher no longer fails. The reasons for a retraction are available behind a new setting.
+
 ## [0.7.0](changelog/0.7.x/0.7.0.md) — 2026-12-25 · ⚠️ Breaking
 
 Returns every title of a work deposited in several languages, keeps words and symbols whole at small-caps tags, finds journal and funder names under other apostrophe spellings, and refuses include_works when another spelling holds another record.

@@ -1,6 +1,6 @@
 {
   "name": "@cyanheads/crossref-mcp-server",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "mcpName": "io.github.cyanheads/crossref-mcp-server",
   "description": "Resolve DOIs, search 190M+ Crossref works, fetch references, format citations, and look up journals, funders, and publishers via MCP. STDIO or Streamable HTTP.",
   "type": "module",
