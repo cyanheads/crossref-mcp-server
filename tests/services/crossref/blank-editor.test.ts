@@ -59,6 +59,18 @@ describe('dropBlankEditor', () => {
     expect(dropBlankEditor(printed)).toBe(expected);
   });
 
+  /** What the label follows can itself end in the label's word, as `10.53591/iqd.v6i02.345` does. */
+  it.each([
+    ['american-medical-association', 'Letter from the Editor. , ed. Ingeniería', 'Ingeniería'],
+    ['american-medical-association', 'Letter from the editor. , ed. Ingeniería', 'Ingeniería'],
+    ['cse-citation-name', 'Letter from the Editor , editor. Ingeniería', 'Ingeniería'],
+  ])('%s: the label alone, after %j', (_style, printed, container) => {
+    const title = printed.slice(0, 'Letter from the Editor'.length);
+    expect(dropBlankEditor(`1. Duque FJ. ${printed}. 2024`)).toBe(
+      `1. Duque FJ. ${title}. ${container}. 2024`,
+    );
+  });
+
   it('takes out more than one', () => {
     expect(dropBlankEditor(', ed. 2010. “News.” Nature, edited by , vol. 463')).toBe(
       '2010. “News.” Nature, vol. 463',
@@ -69,6 +81,15 @@ describe('dropBlankEditor', () => {
     'Yong, Ed. “How Science Beat the Virus.” The Atlantic, 2021.',
     'Yong, Ed, and Ed Smith. 2021. “A Title.” Science 1: 2.',
     'Ed Yong, “How Science Beat the Virus,” The Atlantic, 2021.',
+    'Lucas, Richard E., Ed Diener, and Eunkook Suh. 1996. “Discriminant Validity.”',
+    'Lucas, Richard E., Ed. Diener, and Eunkook Suh. 1996. “Discriminant Validity.”',
+    'Smith, J., Editors, E., & Jones, A. (2020). A title. Nature.',
+    'Editors, E. (2020). Front Matter. UCLA Criminal Justice Law Review, 4(1).',
+    'Editors. 2012. “Notes on Contributors.” Comparative and International Education.',
+    '2. Editors. Notes on Contributors. Comparative and International Education.',
+    'Editor, T. (2010). A title. Nature.',
+    'Smith J. Letter to the Editor , Science 337 (2012).',
+    'Smith J. A title. In Editor & Publisher, 2010.',
     'Yong E. Letter to the Editor. Nature 463, 854 (2010).',
     'Yong E. Editorial. Edited volumes by the reader. Nature, 2nd ed. 2010.',
     'Medina, E. Edición. Nature (2010).',

@@ -13,33 +13,42 @@
 const NOUN = String.raw`(?:editors?|eds?|éds?|hrsg)(?!\p{L})\.?`;
 const EDITED_BY = String.raw`(?:edited|translated)\s+by(?!\p{L})`;
 
+/**
+ * The noun where a name could stand. One missing editor makes it singular, and it is in lower case,
+ * which no name is: an author can be called Ed, or `Editors`, as `10.5070/cj8.59676` has it.
+ */
+const BARE_NOUN = String.raw`(?-i:editor|ed|éd|[Hh]rsg)(?!\p{L})`;
+
+/** `BARE_NOUN` with the mark that makes it a label of its own. */
+const BARE = String.raw`${BARE_NOUN}(?:\.|(?=\s*[,:–-]))`;
+
 /** A label alone in brackets, with the comma that followed the name or not: `(ed.)`, `(, Ed.)`. */
 const BRACKETED = String.raw`[([](?:\s*,)?\s*(?:${NOUN}|${EDITED_BY})\s*[)\]]`;
 
 /** The number of a numbered style, set or not, with nothing of the work before it. */
 const NUMBER = String.raw`(?:\[\d+\]\.?|\(\d+\)|〔\d+〕|\d+[.)-]?)`;
 
-/**
- * A label where the names of a work open its citation: `(Ed.). `, `, editor. `, `1. ed. `. Without
- * a comma or brackets it needs its own mark after it, since `Ed Yong` opens some citations too.
- */
+/** A label where the names of a work open its citation: `(Ed.). `, `, editor. `, `1. ed. `. */
 const OPENING = new RegExp(
-  String.raw`^\s*(?:(${NUMBER})(?=[\s,([])\s*)?(?:${BRACKETED}|,\s*${NOUN}|${NOUN}(?<=\.)|${NOUN}(?=\s*[,:–-]))\s*[.,:–-]?\s*`,
+  String.raw`^\s*(?:(${NUMBER})(?=[\s,([])\s*)?(?:${BRACKETED}|,\s*${NOUN}|${BARE})\s*[.,:–-]?\s*`,
   'iu',
 );
 
 /**
  * A label further on, which only what stands beside it shows to be blank: brackets with nothing else
- * in them, a comma that follows no word, `in` before it, or a mark right after `edited by`. An
- * author named Ed (`Yong, Ed. “Title”`) has none of these. A run of spaces is read from its first,
- * once, so a long one costs one scan.
+ * in them, a comma that follows no word, `in` before it, or a mark right after `edited by`. After a
+ * comma that a name can follow (`Lucas, Richard E., Ed Diener`) it is a `BARE` one or `Ed.,`, and
+ * after plain text it is `edited by` alone, since a title can end in the noun (`Letter to the
+ * Editor. , ed. Science`). A run of spaces is read from its first, once, so a long one costs one scan.
  */
 const WITHIN = new RegExp(
   [
     String.raw`(?<!\s)\s*${BRACKETED}`,
-    String.raw`(?:(?<!\s)\s+,|(?<=[.)\]”’"]),)\s*${NOUN}`,
-    String.raw`(?<=\bin:?,?)\s+${NOUN}`,
-    String.raw`(?:,|(?<![\s,]))\s+(?:${NOUN}|${EDITED_BY})(?=\s+[.,])`,
+    String.raw`(?<!\s)\s+,\s*${NOUN}`,
+    String.raw`(?<=[.)\]”’"]),\s*(?:${BARE}|Ed\.(?=,))`,
+    String.raw`(?<=\bin:?,?)\s+${BARE}`,
+    String.raw`(?:,|(?<=[”’"]))\s+${BARE_NOUN}\.?(?=\s+[.,])`,
+    String.raw`(?:,|(?<![\s,]))\s+${EDITED_BY}(?=\s+[.,])`,
     String.raw`(?<!\s)\s+${EDITED_BY}(?=[.,])`,
   ].join('|'),
   'iu',
